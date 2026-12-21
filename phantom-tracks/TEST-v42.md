@@ -1,3 +1,5 @@
+# v50 = v49 + hybrid: wall slide-in outdoors only (enclosed: cutaway), fade back on everywhere (trees fade), kWwWallLeast 3.4. wwcam18 AppImage = v50. Check: tree between camera and Link fades; house wall slides in, not closer than ~3.4u; indoors no slide-in.
+
 # wwcam16 was a STALE binary (v42 code; the suite build does not rebuild runtime-ph). wwcam17 = v49, built in runtime-ph/runtime-st directly, nm shows set_away + 4-arg wall_clear. sha256 97fa68c0... Test v49 first, then copy wwcam17.
 
 # v49 = v48 + doorway: a hit nearer than kWwWallLeast (2.6u) from the sweep start is ignored (no pull-in), and the fade comes on that frame instead. Check island house door yaw 135/180/225, beach, town. No AppImage yet: test first.
