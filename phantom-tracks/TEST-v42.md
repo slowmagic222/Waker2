@@ -1,3 +1,5 @@
+# v44 = v43 + no pointer in the field with free cam on (main.cpp: pin.needed only for an item held ready, no right-stick summon). wwcam16 AppImage is now v44, sha256 14669adb...; the v43 wall checks apply unchanged. Extra check: after a door/cutscene no square pointer appears and Link moves at once.
+
 # v43 = v42 + wall sweep fixes (5th arg 0xFFFF, hits with normal.y > 0.6 skipped, sweep from Link head, least 2.2 units). Same checks; part 1 again first.
 
 # v42 check (ww-camera-v42.diff, sha256 5c41c06d...)
