@@ -1,3 +1,5 @@
+# v49 = v48 + doorway: a hit nearer than kWwWallLeast (2.6u) from the sweep start is ignored (no pull-in), and the fade comes on that frame instead. Check island house door yaw 135/180/225, beach, town. No AppImage yet: test first.
+
 # v48 = v47 + at sea (away from field) g_applied zeroed too, so the angle hooks add no stale land turn (sea shake cause 2). Cause 1 (cards) only acts with the view fix on, which v45 forces off at sea. wwcam16 AppImage is now v48.
 
 # v47 = v46 + pointer: with free cam on, no right-stick summon in field/talk/cutscene; auto-up on game screens only after 45 frames there. wwcam16 AppImage is now v47.
