@@ -1,3 +1,5 @@
+# v43 = v42 + wall sweep fixes (5th arg 0xFFFF, hits with normal.y > 0.6 skipped, sweep from Link head, least 2.2 units). Same checks; part 1 again first.
+
 # v42 check (ww-camera-v42.diff, sha256 5c41c06d...)
 
 Apply over 1d26c80 as before (git checkout the test branch, git apply ww-camera-v42.diff after resetting to 1d26c80), rebuild macOS PH, free camera on (PH_TEST_FREE_CAM=1).
