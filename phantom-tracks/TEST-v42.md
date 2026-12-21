@@ -1,3 +1,5 @@
+# wwcam21 AppImage = v63 (nm: ph_link_game present), sha256 460979c11416b7d5b39769300f73f28d8dd7a15effce2f34415f67e7316427f9. Copy to the Deck /run/media/deck/1tb/phantom/ when Dillon says so. Known: island door frame stays inside the circle (Link-model keep catches it), later.
+
 # v63 = v62 + your v60-local idea: Link kept by his MODEL's place (PosMatrix translation, game view, within 1.2u of his middle in the game view: ph_link_game), the corner test dropped. Floor rule stays strict (|n.up| >= 0.95, every corner under feet + 0.3). Should match your local block; full check: house yaw 225, island doorway, town, Fire temple, Ocean King, minimap opacity. If clean: tell Dillon it's ready for a Deck build.
 
 # v62 = v61 (Link kept: polys wholly within 1.3u of his middle) + your v60 finding: floor marking strict, |n.up| >= 0.95 AND every corner under Link's feet + 0.3 (was 0.7 and his height: Fire temple corridor walls were kept). Feet line kept. Rerun the five places + opacity; watch the Fire temple walls (cleared?) and Link never cut (the new 1.3u keep could also keep small wall bits right at him - report if so).
