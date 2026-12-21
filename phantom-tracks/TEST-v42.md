@@ -1,3 +1,5 @@
+# v48 = v47 + at sea (away from field) g_applied zeroed too, so the angle hooks add no stale land turn (sea shake cause 2). Cause 1 (cards) only acts with the view fix on, which v45 forces off at sea. wwcam16 AppImage is now v48.
+
 # v47 = v46 + pointer: with free cam on, no right-stick summon in field/talk/cutscene; auto-up on game screens only after 45 frames there. wwcam16 AppImage is now v47.
 
 # v46 = v45 + sweep mask 0x41 at call_sp+8, hits in the first 0.6 units or under feet+0.8 skipped, least 2.6 units from the aim point. wwcam16 AppImage is now v46.
