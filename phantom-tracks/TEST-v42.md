@@ -1,3 +1,5 @@
+# wwcam16 was a STALE binary (v42 code; the suite build does not rebuild runtime-ph). wwcam17 = v49, built in runtime-ph/runtime-st directly, nm shows set_away + 4-arg wall_clear. sha256 97fa68c0... Test v49 first, then copy wwcam17.
+
 # v49 = v48 + doorway: a hit nearer than kWwWallLeast (2.6u) from the sweep start is ignored (no pull-in), and the fade comes on that frame instead. Check island house door yaw 135/180/225, beach, town. No AppImage yet: test first.
 
 # v48 = v47 + at sea (away from field) g_applied zeroed too, so the angle hooks add no stale land turn (sea shake cause 2). Cause 1 (cards) only acts with the view fix on, which v45 forces off at sea. wwcam16 AppImage is now v48.
