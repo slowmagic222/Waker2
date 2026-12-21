@@ -1,0 +1,15 @@
+# v42 check (ww-camera-v42.diff, sha256 5c41c06d...)
+
+Apply over 1d26c80 as before (git checkout the test branch, git apply ww-camera-v42.diff after resetting to 1d26c80), rebuild macOS PH, free camera on (PH_TEST_FREE_CAM=1).
+
+1. Wall slide-in (new: the game's MapManager ball sweep 0x01FFBE78 called from the camera hook).
+   - Outdoors (beach, wm12o town): walk Link against a house wall / cliff and swing the camera (rstick) so the wall is between camera and Link.
+     Expect: camera moves in toward Link instead of anything fading; log line "wall=T/H" (T < 1 while in, H = hits since last log).
+   - If H stays 0 everywhere, the call does nothing: report that. If the game crashes or stalls on the call, rerun with PH_FREECAM_WALLS=0 and report.
+   - Open ground: wall= should stay 1.00 (no false hits from the ground when the camera is low; try rstick down).
+   - Outdoors nothing fades now (PH_FREECAM_FADE=all brings the old fade back). Indoors/dungeons the cutaway stays.
+2. Cutscene turn: any in-world cutscene (a door opening or an event on wm12o); hold rstick x. Expect the shot to turn round the game's look-at point; it resets when the cutscene ends.
+3. Particles/rupees: log "faced=N" counts the new screen-facing/stood-up cards. Check smoke, torch flames, sparkles, rupees look upright at our low angle, and that no walls/houses/floor wrongly swing round (that would be a false match).
+4. Choice highlight: a Yes/No question (house talk) at text_box_size 75 (PH_TEST_SINGLE): tap each choice inside the smaller bubble; the right one should highlight/answer.
+
+Contact sheets as before; post a short report.
