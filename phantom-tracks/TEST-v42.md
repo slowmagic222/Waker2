@@ -1,3 +1,5 @@
+# v46 = v45 + sweep mask 0x41 at call_sp+8, hits in the first 0.6 units or under feet+0.8 skipped, least 2.6 units from the aim point. wwcam16 AppImage is now v46.
+
 # v45 = v44 + view correction forced off away from the field (Dillon: at sea the ship shook when the camera turned; guess: the last land correction stayed on). wwcam16 AppImage is now v45, sha256 4a46bb83... If a sea checkpoint exists, check the ship holds steady while the view turns.
 
 # v44 = v43 + no pointer in the field with free cam on (main.cpp: pin.needed only for an item held ready, no right-stick summon). wwcam16 AppImage is now v44, sha256 14669adb...; the v43 wall checks apply unchanged. Extra check: after a door/cutscene no square pointer appears and Link moves at once.
