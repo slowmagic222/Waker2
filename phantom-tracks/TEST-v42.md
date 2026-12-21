@@ -1,3 +1,5 @@
+# v52 = v51 + SECTION CUT (enclosed only): upright map/scenery polys (PosMatrix rotation = game view) clipped by a vertical plane 0.8u in front of Link, camera side dropped (ph_section=1); old per-poly cutaway off; fade off when enclosed. Log adds cut=N course= map= clear=. wwcam20 = v52 sha e3d10e8b... Test inside0 house, dng fire, tmpl2: walls in front cut on one straight line, Link/actors whole, floors kept. Dillon: indoor detection fails in "any interior or cave": please also report course/map/ctrl/clear in those checkpoints.
+
 # v51 = v50 + cutaway: small polys (edges <2u) skipped only if a corner is within 3u of Link (was: any small poly, and any poly with a corner within 2u). Dillon video IMG_0210 (sand dungeon, wwcam17): wall made of small column pieces stayed, filling the view. Check tmpl2 / dng fire at 8 yaws: near walls fully cut, Link not cut. wwcam19 = v51 sha ed07af90...
 
 # v50 = v49 + hybrid: wall slide-in outdoors only (enclosed: cutaway), fade back on everywhere (trees fade), kWwWallLeast 3.4. wwcam18 AppImage = v50. Check: tree between camera and Link fades; house wall slides in, not closer than ~3.4u; indoors no slide-in.
