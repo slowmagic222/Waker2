@@ -1,0 +1,1769 @@
+diff --git a/engine/frontend/src/gl_present.cpp b/engine/frontend/src/gl_present.cpp
+index e731915..6cedcfc 100644
+--- a/engine/frontend/src/gl_present.cpp
++++ b/engine/frontend/src/gl_present.cpp
+@@ -557,11 +557,28 @@ const GlPresenter::HdAtlasGlyph* GlPresenter::get_hd_glyph(uint16_t codepoint) {
+     return &it->second;
+ }
+ 
++extern "C" float ph_msg_box[8];  // (engine/third_party/CMakeLists.txt, the PH patch: the message box the 2D renderer scaled)
++
+ void GlPresenter::draw_hd_text(int layer, const Rect& where, int wide_extra, const HudMove* hud, int hud_count,
+                                const Rect* clip) {
+     game::hd_text_draw_list(layer, hd_scratch_);
+     if (hd_scratch_.empty() || where.w <= 0.0f || where.h <= 0.0f) return;
+     if (!game::hd_font_info()) return;
++    {  // The message box the 2D renderer scaled (the PH patch's ph_msg_box: on, its rect, the anchor, the scale): the
++       // letters in it go with it, smaller, toward its anchor.
++        float mb[8];
++        std::memcpy(mb, ph_msg_box, sizeof mb);
++        const float ks = mb[7];
++        if (mb[0] > 0.5f && ks > 0.05f && ks < 0.999f)
++            for (HdGlyph& g : hd_scratch_) {
++                if (!(g.box_x0 >= mb[1] - 2.0f && g.box_x1 <= mb[3] + 2.0f && g.box_y0 >= mb[2] - 2.0f && g.box_y1 <= mb[4] + 2.0f)) continue;
++                const auto at_x = [&](float x) { return mb[5] + (x - mb[5]) * ks; };
++                const auto at_y = [&](float y) { return mb[6] + (y - mb[6]) * ks; };
++                g.ds_x = at_x(g.ds_x), g.ds_y = at_y(g.ds_y);
++                g.cell_h *= ks, g.baseline *= ks, g.slot_w *= ks, g.char_w *= ks, g.ds_left *= ks;
++                g.box_x0 = at_x(g.box_x0), g.box_x1 = at_x(g.box_x1), g.box_y0 = at_y(g.box_y0), g.box_y1 = at_y(g.box_y1);
++            }
++    }
+ 
+     const float sx = where.w / (256.0f + 2.0f * float(wide_extra));
+     const float sy = where.h / 192.0f;
+diff --git a/engine/frontend/src/single_draw.hpp b/engine/frontend/src/single_draw.hpp
+index 9b29b37..5367aa8 100644
+--- a/engine/frontend/src/single_draw.hpp
++++ b/engine/frontend/src/single_draw.hpp
+@@ -56,7 +56,7 @@ struct SingleMessage {
+             shown = cut.ok;
+         }
+     }
+-    Rect place(const Rect& picture) const { return place_message_box(picture, cut.w, cut.h + cut.extra); }
++    Rect place(const Rect& picture) const { return place_message_box(picture, cut.w, cut.h + cut.extra, message_box_pct); }
+ };
+ 
+ // Draws the box `cut` of the screen-0 layer picture `job` at `where` (place_message_box), its mirrored rows under it,
+diff --git a/engine/frontend/src/single_screen.hpp b/engine/frontend/src/single_screen.hpp
+index 5c09b6c..b81743a 100644
+--- a/engine/frontend/src/single_screen.hpp
++++ b/engine/frontend/src/single_screen.hpp
+@@ -326,13 +326,20 @@ inline SingleViews compute_single_views(float win_w, float win_h, SingleScene sc
+     return s;
+ }
+ 
++// The message box's size, in percent of the default (the game's "Text box size" setting, settings.ini
++// message_box_size): under 100 the box goes to the bottom of the picture, as a TV game's subtitles box does.
++inline int message_box_pct = 100;
++
+ // The message box over the field (his single.c): `w` x `h` DS pixels (its mirrored rows included), at the top of the
+-// picture, a little under reading size (0.8 of the picture's DS scale), at most 62% of its width, centred.
+-inline Rect place_message_box(const Rect& picture, int w, int h) {
++// picture, a little under reading size (0.8 of the picture's DS scale), at most 62% of its width, centred. Smaller
++// (`pct` under 100), it is that much smaller and sits at the bottom, 3% of the picture's height above its edge.
++inline Rect place_message_box(const Rect& picture, int w, int h, int pct = 100) {
+     if (w <= 0 || h <= 0 || picture.h <= 0) return {};
+-    float s = picture.h / 192.0f * 0.8f;
++    pct = pct < 25 ? 25 : pct > 100 ? 100 : pct;
++    float s = picture.h / 192.0f * 0.8f * float(pct) / 100.0f;
+     if (float(w) * s > picture.w * 0.62f) s = picture.w * 0.62f / float(w);
+-    return {picture.x + (picture.w - float(w) * s) / 2, picture.y + picture.h * 0.10f, float(w) * s, float(h) * s};
++    const float y = pct < 100 ? picture.y + picture.h * 0.97f - float(h) * s : picture.y + picture.h * 0.10f;
++    return {picture.x + (picture.w - float(w) * s) / 2, y, float(w) * s, float(h) * s};
+ }
+ 
+ // The key hints beside the field's minimap (his single.c, draw_field_hud): "Map" and "Hide" ("Show" when it is off),
+diff --git a/engine/runtime/include/ntr/seam_union_melonds.hpp b/engine/runtime/include/ntr/seam_union_melonds.hpp
+index 5e1272b..1c24c89 100644
+--- a/engine/runtime/include/ntr/seam_union_melonds.hpp
++++ b/engine/runtime/include/ntr/seam_union_melonds.hpp
+@@ -35,8 +35,8 @@ struct FfccUnion {
+     Vertex mapped_vert[2048 * 10];
+     FfccUPoly b[2048], t[2048];
+     unsigned char top_only[2048];
+-    std::array<Polygon*, 2048> list{};  // the render list with them
+-    std::array<Polygon*, 2048> saved{};
++    std::array<Polygon*, FfccMaxPolygons> list{};  // the render list with them
++    std::array<Polygon*, FfccMaxPolygons> saved{};
+     u32 saved_n = 0;
+     bool swapped = false;
+     bool last_probe = false;
+@@ -122,7 +122,7 @@ inline void ffcc_union_before(GPU3D& g, FfccUnion*& u, int screen, int probe_onl
+     const int n = (int)std::min<u32>(g.RenderNumPolygons, 2048);
+     const auto key_of = [&](const Polygon* p, uint64_t& key, unsigned char& clipped) {
+         const ptrdiff_t at = p - &g.PolygonRAM[0];
+-        const bool known = at >= 0 && at < 4096;
++        const bool known = at >= 0 && at < FfccMaxPolygons * 2;
+         key = known ? ffcc_poly_key[at] : 0, clipped = known ? ffcc_poly_clipped[at] : 1;
+     };
+     if (screen == 0) {  // (kept; this render is skipped)
+@@ -166,7 +166,9 @@ inline void ffcc_union_before(GPU3D& g, FfccUnion*& u, int screen, int probe_onl
+     ffcc_union_bad = use ? 0 : ffcc_union_bad + 1;
+     if (!use) return;
+     int nm = 0;
+-    for (int i = 0; i < u->top.n && n + nm < 2048; i++) {
++    // (the polygons matched are the first 2048; all of them are drawn, with the top screen's after)
++    const int nall = (int)std::min<u32>(g.RenderNumPolygons, FfccMaxPolygons);
++    for (int i = 0; i < u->top.n && nall + nm < FfccMaxPolygons && nm < 2048; i++) {
+         if (!u->top_only[i]) continue;
+         Polygon& q = u->mapped[nm];
+         q = u->top.poly[i];
+@@ -180,18 +182,18 @@ inline void ffcc_union_before(GPU3D& g, FfccUnion*& u, int screen, int probe_onl
+     }
+     ffcc_union_added = nm;
+     if (nm == 0) return;
+-    for (int i = 0; i < n; i++) u->list[i] = g.RenderPolygonRAM[i];
+-    for (int i = 0; i < nm; i++) u->list[n + i] = &u->mapped[i];
++    for (int i = 0; i < nall; i++) u->list[i] = g.RenderPolygonRAM[i];
++    for (int i = 0; i < nm; i++) u->list[nall + i] = &u->mapped[i];
+     // (melonDS's order: opaque first, by their bounds; the translucent after, by their bounds too unless the game
+     // sorts them itself, SwapBuffers bit 0: then in the order drawn)
+     const bool manual = g.FlushAttributes & 0x1;
+-    std::stable_sort(u->list.begin(), u->list.begin() + n + nm, [manual](const Polygon* a, const Polygon* b) {
++    std::stable_sort(u->list.begin(), u->list.begin() + nall + nm, [manual](const Polygon* a, const Polygon* b) {
+         const u32 ka = a->Translucent && manual ? 0x10000u : a->SortKey;
+         const u32 kb = b->Translucent && manual ? 0x10000u : b->SortKey;
+         return ka < kb;
+     });
+     u->saved = g.RenderPolygonRAM, u->saved_n = g.RenderNumPolygons;
+-    g.RenderPolygonRAM = u->list, g.RenderNumPolygons = (u32)(n + nm);
++    g.RenderPolygonRAM = u->list, g.RenderNumPolygons = (u32)(nall + nm);
+     u->swapped = true;
+ }
+ 
+diff --git a/engine/runtime/src/gl_cinema.cpp b/engine/runtime/src/gl_cinema.cpp
+index 88e5cfc..ff34688 100644
+--- a/engine/runtime/src/gl_cinema.cpp
++++ b/engine/runtime/src/gl_cinema.cpp
+@@ -12,6 +12,15 @@ extern int FfccTranslucentDepth;  // (third_party/CMakeLists.txt: the depth give
+ extern unsigned FfccDofBackTex, FfccDofAlphaTex;  // (and the opaque depth, the frontmost translucent alpha; 0: none)
+ }
+ 
++// Where a game's own camera code wants the depth of field to focus (x, y in the picture's 0-1, y down; on when [2] > 0):
++// Phantom Hourglass's free camera puts Link there (games/ph/frontend/src/ph_freecam.cpp).
++extern "C" {
++float ntr_focus_override[3] = {0.5f, 0.55f, 0.0f};
++float ntr_sky[3] = {0.0f, 0.3f, 0.0f};
++float ntr_dof_scale = 1.0f;  // the depth of field's strength (the PH free camera's view is wider and nearer: less)
++extern unsigned ph_clear_attr;  // the clear colour the 3D was drawn with (third_party/CMakeLists.txt, GPU3D.cpp)
++}
++
+ namespace ntr {
+ 
+ int GlCinema::debug_view() {
+@@ -167,7 +176,36 @@ vec3 depth_colour(float d) {
+     return mix(stops[i], stops[i + 1], t - float(i));
+ }
+ 
+-void main() {
++uniform vec3 uSky;    // (ntr_sky: on, the horizon's height, the haze)
++uniform vec3 uClear;  // the game's clear colour (0-1)
++
++// The sky behind the 3D, where it drew nothing (`c0`, the 3D's own pixel: alpha 0, or the game's clear colour at the
++// far plane's depth; the see-through sea over it is not), Wind Waker's: pale at the horizon, deeper blue above, open sea
++// below. Else
++// the far scenery hazed toward the horizon's colour, most near the horizon. Last, over the blur: the blur reads the
++// picture as the 3D left it.
++bool is_sky(vec4 c0, float d) {
++    return c0.a < 0.002 || (uHasDepth != 0 && d >= 0.9999 && distance(c0.rgb, uClear) < 0.06);
++}
++const vec3 horizon = vec3(0.80, 0.90, 0.97), zenith = vec3(0.30, 0.58, 0.92);
++vec3 sky_colour(vec2 p) {
++    if (p.y <= uSky.y) return mix(horizon, zenith, sqrt(clamp((uSky.y - p.y) / 0.7, 0.0, 1.0)));
++    // Below the horizon, past the map's edge: open sea out to the horizon, the game's own sea's blue close in,
++    // deeper further out, fading into the horizon's haze in the last stretch.
++    const vec3 sea_near = vec3(0.45, 0.67, 0.88), sea_far = vec3(0.33, 0.55, 0.82);
++    vec3 sea = mix(sea_far, sea_near, clamp((p.y - uSky.y) / 0.25, 0.0, 1.0));
++    return mix(horizon, sea, smoothstep(0.0, 0.04, p.y - uSky.y));
++}
++vec4 sky(vec4 result, vec4 c0, vec2 p, float d, bool blurred) {
++    if (is_sky(c0, d)) return blurred ? result : vec4(sky_colour(p), 1.0);  // (blurred: scene() put the sky in)
++    if (uHasDepth == 0 || d <= 0.0 || d >= 0.9999) return result;
++    // (the depths crowd near 0: characters close by about 2^-10, the scenery 2^-3; hazed from 2^-6 to 2^-2)
++    float far = clamp((log2(d) + 6.0) / 4.0, 0.0, 1.0);
++    far = far * far * (0.5 + 0.5 * (1.0 - clamp(abs(p.y - uSky.y) / 0.3, 0.0, 1.0)));
++    return vec4(mix(result.rgb, horizon, far * uSky.z), result.a);
++}
++
++void scene() {
+     if (uv.y < uBar || uv.y > 1.0 - uBar) {
+         color = vec4(0.0, 0.0, 0.0, 1.0);
+         return;
+@@ -179,6 +217,8 @@ void main() {
+     }
+     float focus = focus_depth();
+     float d = texture(uDepth, uv).r;
++    // (the sky as it will show, blurred with the rest: far models blur out into it, no sharp edge on the horizon)
++    if (uSky.x > 0.0 && is_sky(c, d)) c = vec4(sky_colour(uv), 1.0);
+     float own = coc_at(uv, focus);
+     float reach = 0.0;  // the largest foreground blur that can reach here
+     for (int y = -1; y <= 1; y++)
+@@ -227,6 +267,8 @@ void main() {
+             vec2 o = vec2(cos(a), sin(a)) * t * uRadius * own;
+             vec2 p = uv + o * uTexel;
+             vec4 s = texture(uColor, p);
++            // (the sky as it will show, not the game's clear colour: far scenery blurs into it without a band)
++            if (uSky.x > 0.0 && is_sky(s, texture(uDepth, p).r)) s = vec4(sky_colour(p), 1.0);
+             float sc = coc_at(p, focus);
+             float w = clamp(sc * uRadius - length(o) + 1.0, 0.0, 1.0) * step(0.002, s.a);
+             sum += s.rgb * w;
+@@ -259,6 +301,12 @@ void main() {
+     }
+     color = vec4(result, c.a);
+ }
++
++void main() {
++    scene();
++    if (uSky.x > 0.0 && uv.y >= uBar && uv.y <= 1.0 - uBar)
++        color = sky(color, texture(uColor, uv), uv, uHasDepth != 0 ? texture(uDepth, uv).r : 0.0, uRadius > 0.0 && uHasDepth != 0);
++}
+ )";
+ 
+ GLuint compile(GLenum type, const char* common, const char* body) {
+@@ -411,7 +459,7 @@ void GlCinema::post(unsigned color, unsigned depth, int w, int h, int scale) {
+                     blend = glIsEnabled(GL_BLEND), scissor = glIsEnabled(GL_SCISSOR_TEST);
+ 
+     const float dof_ease = dof_ * dof_ * (3 - 2 * dof_);
+-    const float radius = depth ? 5.0f * float(std::max(scale, 1)) * dof_ease : 0.0f;
++    const float radius = depth ? 5.0f * float(std::max(scale, 1)) * dof_ease * ntr_dof_scale : 0.0f;
+     // (A tile at least as wide as the largest blur: the 3 x 3 tiles around a pixel hold all that can reach it.)
+     const int tile = std::max(8, int(std::ceil(5.0f * float(std::max(scale, 1)))));
+     if (radius <= 0) focus_fresh_ = true;
+@@ -461,7 +509,7 @@ void GlCinema::post(unsigned color, unsigned depth, int w, int h, int scale) {
+             glUniform1i(glGetUniformLocation(focus_program_, "uDepth"), 1);
+             bind_mix(focus_program_);
+             glUniform1i(glGetUniformLocation(focus_program_, "uFromFocus"), 3);
+-            glUniform2f(glGetUniformLocation(focus_program_, "uFocusPoint"), target_x_, target_y_);
++            glUniform2f(glGetUniformLocation(focus_program_, "uFocusPoint"), ntr_focus_override[2] > 0 ? ntr_focus_override[0] : target_x_, ntr_focus_override[2] > 0 ? ntr_focus_override[1] : target_y_);
+             glUniform1f(glGetUniformLocation(focus_program_, "uMix"), focus_fresh_ ? 1.0f : focus_mix_);
+             glDrawArrays(GL_TRIANGLES, 0, 3);
+             glBindTexture(GL_TEXTURE_2D, focus_tex_[focus_cur_]);
+@@ -476,7 +524,7 @@ void GlCinema::post(unsigned color, unsigned depth, int w, int h, int scale) {
+             glUniform1i(glGetUniformLocation(tile_program_, "uDepth"), 1);
+             bind_mix(tile_program_);
+             glUniform1i(glGetUniformLocation(tile_program_, "uFocus"), 3);
+-            glUniform2f(glGetUniformLocation(tile_program_, "uFocusPoint"), focus_x_, focus_y_);
++            glUniform2f(glGetUniformLocation(tile_program_, "uFocusPoint"), ntr_focus_override[2] > 0 ? ntr_focus_override[0] : focus_x_, ntr_focus_override[2] > 0 ? ntr_focus_override[1] : focus_y_);
+             glUniform2f(glGetUniformLocation(tile_program_, "uTileUv"), tile_u, tile_v);
+             glDrawArrays(GL_TRIANGLES, 0, 3);
+         }
+@@ -504,7 +552,7 @@ void GlCinema::post(unsigned color, unsigned depth, int w, int h, int scale) {
+         glUniform1i(glGetUniformLocation(program_, "uTiles"), 2);
+         glUniform1i(glGetUniformLocation(program_, "uFocus"), 3);
+         glUniform2f(glGetUniformLocation(program_, "uTileUv"), tile_u, tile_v);
+-        glUniform2f(glGetUniformLocation(program_, "uFocusPoint"), focus_x_, focus_y_);
++        glUniform2f(glGetUniformLocation(program_, "uFocusPoint"), ntr_focus_override[2] > 0 ? ntr_focus_override[0] : focus_x_, ntr_focus_override[2] > 0 ? ntr_focus_override[1] : focus_y_);
+         glUniform2f(glGetUniformLocation(program_, "uTexel"), 1.0f / float(w), 1.0f / float(h));
+         // The bars: down to 2.39:1 (2:1 on a 4:3 picture), eased.
+         const float aspect = float(w) / float(h), target = aspect >= 1.6f ? 2.39f : 2.0f;
+@@ -512,6 +560,9 @@ void GlCinema::post(unsigned color, unsigned depth, int w, int h, int scale) {
+         glUniform1f(glGetUniformLocation(program_, "uBar"), std::max(0.0f, (1.0f - aspect / target) / 2) * ease);
+         glUniform1f(glGetUniformLocation(program_, "uRadius"), radius);
+         glUniform1i(glGetUniformLocation(program_, "uHasDepth"), depth ? 1 : 0);
++        glUniform3f(glGetUniformLocation(program_, "uSky"), ntr_sky[0], ntr_sky[1], ntr_sky[2]);
++        glUniform3f(glGetUniformLocation(program_, "uClear"), float(ph_clear_attr & 0x1F) / 31.0f,
++                    float((ph_clear_attr >> 5) & 0x1F) / 31.0f, float((ph_clear_attr >> 10) & 0x1F) / 31.0f);
+         const int debug = debug_view();
+         glUniform1i(glGetUniformLocation(program_, "uDebug"), debug);
+         if (debug) {
+diff --git a/engine/runtime/src/gl_cinema.hpp b/engine/runtime/src/gl_cinema.hpp
+index 51d4d06..7ed0841 100644
+--- a/engine/runtime/src/gl_cinema.hpp
++++ b/engine/runtime/src/gl_cinema.hpp
+@@ -8,6 +8,10 @@
+ #include <utility>
+ #include <vector>
+ 
++// The sky a game's own camera code asks for behind the 3D (Phantom Hourglass's free camera, outdoors): [0] on (> 0),
++// [1] the horizon's height in the picture (0-1, y down), [2] how much haze over the far scenery (0-1).
++extern "C" float ntr_sky[3];
++
+ namespace ntr {
+ 
+ class GlCinema {
+@@ -23,7 +27,7 @@ public:
+     // Once per emulated frame: moves the bars and the blur towards what they should be (in or out over half a
+     // second). True while they change: the 3D must be drawn again even if the game's scene did not change.
+     bool frame(bool cutscene);
+-    bool active() const { return bars_ > 0 || dof_ > 0; }
++    bool active() const { return bars_ > 0 || dof_ > 0 || ntr_sky[0] > 0; }
+ 
+     // The hook: the 3D picture in `color` (its depth in `depth`, or 0), `w` x `h` pixels.
+     void post(unsigned color, unsigned depth, int w, int h, int scale);
+diff --git a/engine/runtime/src/gx_stream.cpp b/engine/runtime/src/gx_stream.cpp
+index c9e5c1d..d24c6d8 100644
+--- a/engine/runtime/src/gx_stream.cpp
++++ b/engine/runtime/src/gx_stream.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include <algorithm>
+ #include <chrono>
++#include <cmath>
+ #include <cstdio>
+ #include <cstring>
+ #include <utility>
+@@ -10,10 +11,45 @@
+ #include "gx_hook.hpp"
+ #include "runtime_internal.hpp"
+ 
++extern "C" {
++extern int ph_view_fix_on;  // the GPU3D patch (engine/third_party/CMakeLists.txt): Phantom Hourglass's free camera
++extern unsigned ph_view_fix_ver;
++extern melonDS::s32 ph_view_fix[16];
++}
++
+ namespace ntr::gx {
+ 
+ namespace {
+ 
++// The free camera's view correction for a replay between scenes `a` and `b` at `t` (0 to 1), put back when it ends.
++class ViewFixBlend {
++public:
++    ViewFixBlend(const Scene& a, const Scene& b, double t) {
++        on_ = ph_view_fix_on;
++        std::copy(ph_view_fix, ph_view_fix + 16, was_.begin());
++        if (!b.view_on) {
++            ph_view_fix_on = 0;
++        } else {
++            for (int i = 0; i < 16; i++)
++                ph_view_fix[i] = a.view_on ? melonDS::s32(std::lround(a.view_fix[i] + (b.view_fix[i] - a.view_fix[i]) * t))
++                                           : b.view_fix[i];
++            ph_view_fix_on = 1;
++        }
++        ph_view_fix_ver++;
++    }
++    ~ViewFixBlend() {
++        ph_view_fix_on = on_;
++        std::copy(was_.begin(), was_.end(), ph_view_fix);
++        ph_view_fix_ver++;
++    }
++    ViewFixBlend(const ViewFixBlend&) = delete;
++    ViewFixBlend& operator=(const ViewFixBlend&) = delete;
++
++private:
++    int on_ = 0;
++    std::array<melonDS::s32, 16> was_{};
++};
++
+ using melonDS::GPU3D;
+ 
+ // The geometry engine's state is plain data after its two references, in two parts around vertex and polygon RAM
+@@ -147,11 +183,17 @@ void Streams::on_vblank(bool flushed) {
+         if (!flushed) restore_real();
+         restore_pending_ = false;
+         if (next_blend) {
+-            replay(prev_, later_blends_.front(), prev_);
++            {
++                const double t = later_steps_.empty() || gap_ <= 0 ? 1.0 : double(later_steps_.front()) / gap_;
++                ViewFixBlend view(blend_from_, prev_, t);
++                replay(prev_, later_blends_.front(), prev_);
++            }
+             later_blends_.erase(later_blends_.begin());
++            if (!later_steps_.empty()) later_steps_.erase(later_steps_.begin());
+             ++interpolated_;
+         } else {
+             later_blends_.clear();
++            later_steps_.clear();
+         }
+     }
+     // (Still set at this point of a frame that captured: GPU::StartScanline clears it after GPU3D::VBlank.)
+@@ -164,6 +206,8 @@ void Streams::on_vblank(bool flushed) {
+     scene.swap = g_.GPU.ScreenSwap;
+     scene.capture = capture_seen_;
+     capture_seen_ = false;
++    scene.view_on = ph_view_fix_on != 0;
++    std::copy(ph_view_fix, ph_view_fix + 16, scene.view_fix.begin());
+     if (pairs_.b && (!have_prev_ || pairs_.b != prev_.entries.data() || pairs_.nb != prev_.entries.size())) pairs_ = {};
+     if (have_prev_) {
+         if (probe) add_probe(prev_, scene);
+@@ -195,10 +239,10 @@ void Streams::replay(const Scene& scene, const std::vector<Entry>& entries, cons
+     // the bank the engine is no longer building in).
+     save_state(g_, post_);
+     real_bank_ = g_.CurRAMBank ? 0 : 1;
+-    melonDS::Vertex* vram = &g_.VertexRAM[real_bank_ ? 6144 : 0];
+-    melonDS::Polygon* pram = &g_.PolygonRAM[real_bank_ ? 2048 : 0];
+-    real_vertices_.assign(vram, vram + std::min<uint32_t>(real.num_vertices, 6144));
+-    real_polygons_.assign(pram, pram + std::min<uint32_t>(real.num_polygons, 2048));
++    melonDS::Vertex* vram = &g_.VertexRAM[real_bank_ ? melonDS::FfccMaxVertices : 0];
++    melonDS::Polygon* pram = &g_.PolygonRAM[real_bank_ ? melonDS::FfccMaxPolygons : 0];
++    real_vertices_.assign(vram, vram + std::min<uint32_t>(real.num_vertices, melonDS::FfccMaxVertices));
++    real_polygons_.assign(pram, pram + std::min<uint32_t>(real.num_polygons, melonDS::FfccMaxPolygons));
+     real_list_ = g_.RenderPolygonRAM;
+     real_count_ = g_.RenderNumPolygons;
+     const uint32_t build_bank = g_.CurRAMBank, build_nv = g_.NumVertices, build_np = g_.NumPolygons;
+@@ -211,10 +255,10 @@ void Streams::replay(const Scene& scene, const std::vector<Entry>& entries, cons
+     build_polygons_.clear();
+     if (g_.CurRAMBank == build_bank && build_bank != real_bank_) {
+         build_bank_ = build_bank;
+-        const melonDS::Vertex* bv = &g_.VertexRAM[build_bank ? 6144 : 0];
+-        const melonDS::Polygon* bp = &g_.PolygonRAM[build_bank ? 2048 : 0];
+-        build_vertices_.assign(bv, bv + std::min<uint32_t>(build_nv, 6144));
+-        build_polygons_.assign(bp, bp + std::min<uint32_t>(build_np, 2048));
++        const melonDS::Vertex* bv = &g_.VertexRAM[build_bank ? melonDS::FfccMaxVertices : 0];
++        const melonDS::Polygon* bp = &g_.PolygonRAM[build_bank ? melonDS::FfccMaxPolygons : 0];
++        build_vertices_.assign(bv, bv + std::min<uint32_t>(build_nv, melonDS::FfccMaxVertices));
++        build_polygons_.assign(bp, bp + std::min<uint32_t>(build_np, melonDS::FfccMaxPolygons));
+     }
+     g_.CmdFIFO.Clear();
+     g_.CmdPIPE.Clear();
+@@ -230,7 +274,7 @@ void Streams::replay(const Scene& scene, const std::vector<Entry>& entries, cons
+     }
+     g_.VBlank();
+     melonDS::FfccGxReplaying = false;
+-    const std::array<melonDS::Polygon*, 2048> list = g_.RenderPolygonRAM;
++    const std::array<melonDS::Polygon*, melonDS::FfccMaxPolygons> list = g_.RenderPolygonRAM;
+     const uint32_t count = g_.RenderNumPolygons;
+ 
+     load_state(g_, post_);
+@@ -242,10 +286,10 @@ void Streams::replay(const Scene& scene, const std::vector<Entry>& entries, cons
+ }
+ 
+ void Streams::restore_real() {
+-    std::copy(real_vertices_.begin(), real_vertices_.end(), &g_.VertexRAM[real_bank_ ? 6144 : 0]);
+-    std::copy(real_polygons_.begin(), real_polygons_.end(), &g_.PolygonRAM[real_bank_ ? 2048 : 0]);
+-    std::copy(build_vertices_.begin(), build_vertices_.end(), &g_.VertexRAM[build_bank_ ? 6144 : 0]);
+-    std::copy(build_polygons_.begin(), build_polygons_.end(), &g_.PolygonRAM[build_bank_ ? 2048 : 0]);
++    std::copy(real_vertices_.begin(), real_vertices_.end(), &g_.VertexRAM[real_bank_ ? melonDS::FfccMaxVertices : 0]);
++    std::copy(real_polygons_.begin(), real_polygons_.end(), &g_.PolygonRAM[real_bank_ ? melonDS::FfccMaxPolygons : 0]);
++    std::copy(build_vertices_.begin(), build_vertices_.end(), &g_.VertexRAM[build_bank_ ? melonDS::FfccMaxVertices : 0]);
++    std::copy(build_polygons_.begin(), build_polygons_.end(), &g_.PolygonRAM[build_bank_ ? melonDS::FfccMaxPolygons : 0]);
+     build_vertices_.clear();
+     build_polygons_.clear();
+     g_.RenderPolygonRAM = real_list_;
+@@ -292,6 +336,7 @@ void Streams::interpolate_scene(const Scene& prev, const Scene& scene) {
+     }
+     const int first = fill ? 1 : gap - 1;
+     later_blends_.clear();
++    later_steps_.clear();
+     std::vector<Entry> entries = scene.entries;
+     const Blend b = blend(prev.entries, scene.entries, entries, first, gap, &pairs_);
+     cuts_ += b.cut;
+@@ -303,9 +348,14 @@ void Streams::interpolate_scene(const Scene& prev, const Scene& scene) {
+     for (int k = first + 1; k < gap; k++) {
+         std::vector<Entry> later = scene.entries;
+         if (blend(prev.entries, scene.entries, later, k, gap, &pairs_).blended)
+-            later_blends_.push_back(std::move(later));
++            later_blends_.push_back(std::move(later)), later_steps_.push_back(k);
++    }
++    gap_ = gap;
++    blend_from_.view_on = prev.view_on, blend_from_.view_fix = prev.view_fix;
++    {
++        ViewFixBlend view(prev, scene, double(first) / gap);
++        replay(scene, entries, scene);
+     }
+-    replay(scene, entries, scene);
+     ++interpolated_;
+ }
+ 
+@@ -322,7 +372,10 @@ uint32_t Streams::render_pair(const Scene& a, const Scene& b, double t, const Sc
+     const Blend bl = blend(a.entries, b.entries, entries, int(std::clamp(t, 0.0, 1.0) * kDen), kDen, &pairs_);
+     if (bl.cut || !bl.changed()) return 0;
+     const bool identical = g_.RenderFrameIdentical;
+-    replay(b, entries, real);
++    {
++        ViewFixBlend view(a, b, std::clamp(t, 0.0, 1.0));
++        replay(b, entries, real);
++    }
+     const uint32_t out = render();
+     restore_real();
+     restore_pending_ = false;
+diff --git a/engine/runtime/src/gx_stream.hpp b/engine/runtime/src/gx_stream.hpp
+index a5f3bc5..a719924 100644
+--- a/engine/runtime/src/gx_stream.hpp
++++ b/engine/runtime/src/gx_stream.hpp
+@@ -23,6 +23,10 @@ struct Scene {
+     uint64_t serial = 0;           // one more than the scene before
+     bool swap = false;             // engine A (the 3D) was on the top screen then (POWCNT1 bit 15)
+     bool capture = false;          // a display capture ran since the scene before (3D on both screens, effects)
++    // Phantom Hourglass's free camera: the renderer's view correction the scene was drawn with (GPU3D patch
++    // ph_view_fix), so a blend between two scenes blends it too instead of drawing both with the latest.
++    bool view_on = false;
++    std::array<int32_t, 16> view_fix{};
+ };
+ 
+ class Streams {
+@@ -76,6 +80,9 @@ private:
+     uint32_t render_pair(const Scene& a, const Scene& b, double t, const Scene& real,
+                          const std::function<uint32_t()>& render);
+     void restore_real();
++    std::vector<int> later_steps_;  // (each later blend's step, of gap_)
++    int gap_ = 0;
++    Scene blend_from_;              // (the scene the later blends start from: its view correction)
+ 
+     melonDS::GPU3D& g_;
+     // prev_: the latest scene (B); with display_rate, older_ the one before it (A) and oldest_ the one before that (Z).
+@@ -91,7 +98,7 @@ private:
+     std::vector<uint8_t> post_;
+     std::vector<melonDS::Vertex> real_vertices_;
+     std::vector<melonDS::Polygon> real_polygons_;
+-    std::array<melonDS::Polygon*, 2048> real_list_{};
++    std::array<melonDS::Polygon*, melonDS::FfccMaxPolygons> real_list_{};
+     uint32_t real_count_ = 0, real_bank_ = 0;
+     // And, when an older scene is replayed (it builds in the other bank, where the game is building its next scene),
+     // the part of that bank in use.
+diff --git a/engine/runtime/src/runtime.cpp b/engine/runtime/src/runtime.cpp
+index 8ecb0d6..8745d47 100644
+--- a/engine/runtime/src/runtime.cpp
++++ b/engine/runtime/src/runtime.cpp
+@@ -1234,8 +1234,7 @@ void RuntimeImpl::apply_video(VideoSettings s) {
+ }
+ 
+ void RuntimeImpl::set_cinema(int bars, int depth_of_field) {
+-    if (!cinema_) {
+-        if (!bars && !depth_of_field) return;
++    if (!cinema_) {  // (made even with both off: a game's camera code may ask for its sky, ntr_sky)
+         cinema_ = std::make_unique<GlCinema>();
+         melonDS::FfccPost3DContext = cinema_.get();
+         melonDS::FfccPost3DHook = [](void* self, unsigned color, unsigned depth, int w, int h, int scale) {
+diff --git a/engine/tests/test_single_screen.cpp b/engine/tests/test_single_screen.cpp
+index b40d95f..d74f940 100644
+--- a/engine/tests/test_single_screen.cpp
++++ b/engine/tests/test_single_screen.cpp
+@@ -200,6 +200,9 @@ static void test_message_place() {
+     CHECK(close_to(r.w, 800 * 0.62f) && close_to(r.x, 400 - 800 * 0.31f));
+     r = place_message_box(p, 0, 10);
+     CHECK(r.w == 0 && r.h == 0);
++    // half size: at the bottom, 3% above the edge
++    r = place_message_box(p, 224, 77, 50);
++    CHECK(close_to(r.w, 224 * s * 0.5f) && close_to(r.y + r.h, 1080 * 0.97f) && close_to(r.x + r.w / 2, 960));
+ }
+ 
+ static void test_hints() {
+diff --git a/engine/third_party/CMakeLists.txt b/engine/third_party/CMakeLists.txt
+index 8de7c94..92abb31 100644
+--- a/engine/third_party/CMakeLists.txt
++++ b/engine/third_party/CMakeLists.txt
+@@ -28,6 +28,30 @@ if(NOT EXISTS ${MELONDS_DIR}/src/NDS.cpp)
+ endif()
+ set(MS ${MELONDS_DIR}/src)
+ 
++# The polygon RAM past the DS's 2048 polygons and 6144 vertices (FfccMaxPolygons, FfccMaxVertices: a GameCube's budget,
++# for the free camera's far draw distance). Its arrays are in GPU3D.h, which every melonDS source sees through the
++# headers next to it, so the whole source tree is built from one copy in the build directory with the headers patched.
++file(COPY ${MS}/ DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/melonds_src
++     PATTERN "GPU3D.h" EXCLUDE PATTERN "GPU3D_Soft.h" EXCLUDE PATTERN "GPU3D_OpenGL.h" EXCLUDE)
++file(READ ${MS}/GPU3D.h gpu3d_h)
++ffcc_patch(gpu3d_h GPU3D.h "namespace melonDS\n{\n"
++  "namespace melonDS\n{\n// ffcc patch: the polygon RAM past the DS's (2048 polygons, 6144 vertices a bank); the geometry engine takes polygons\n// up to FfccPolyCap / FfccVertCap (the DS's own with the compute renderer, whose buffers are the DS's).\nconstexpr int FfccMaxPolygons = 8192, FfccMaxVertices = 24576;\nextern int FfccPolyCap, FfccVertCap;\n")
++ffcc_patch(gpu3d_h GPU3D.h "    Vertex VertexRAM[6144 * 2] {};\n    Polygon PolygonRAM[2048 * 2] {};\n"
++  "    Vertex VertexRAM[FfccMaxVertices * 2] {}; // ffcc patch\n    Polygon PolygonRAM[FfccMaxPolygons * 2] {};\n")
++ffcc_patch(gpu3d_h GPU3D.h "    std::array<Polygon*,2048> RenderPolygonRAM {};\n"
++  "    std::array<Polygon*,FfccMaxPolygons> RenderPolygonRAM {}; // ffcc patch\n")
++ffcc_write_patched(gpu3d_h ${CMAKE_CURRENT_BINARY_DIR}/melonds_src/GPU3D.h)
++file(READ ${MS}/GPU3D_Soft.h gpu3d_soft_h)
++ffcc_patch(gpu3d_soft_h GPU3D_Soft.h "    RendererPolygon PolygonList[2048];\n" "    RendererPolygon PolygonList[FfccMaxPolygons]; // ffcc patch\n")
++ffcc_write_patched(gpu3d_soft_h ${CMAKE_CURRENT_BINARY_DIR}/melonds_src/GPU3D_Soft.h)
++file(READ ${MS}/GPU3D_OpenGL.h gpu3d_gl_h)
++ffcc_patch(gpu3d_gl_h GPU3D_OpenGL.h "    RendererPolygon PolygonList[2048] {};\n" "    RendererPolygon PolygonList[FfccMaxPolygons] {}; // ffcc patch\n")
++ffcc_patch(gpu3d_gl_h GPU3D_OpenGL.h "    u32 VertexBuffer[10240 * 7] {};\n" "    u32 VertexBuffer[FfccMaxPolygons * 5 * 7] {}; // ffcc patch (10240 for 2048)\n")
++ffcc_patch(gpu3d_gl_h GPU3D_OpenGL.h "    u16 IndexBuffer[2048 * 40] {};\n" "    u16 IndexBuffer[FfccMaxPolygons * 40] {}; // ffcc patch\n")
++ffcc_patch(gpu3d_gl_h GPU3D_OpenGL.h "    const u32 EdgeIndicesOffset = 2048 * 30;\n" "    const u32 EdgeIndicesOffset = FfccMaxPolygons * 30; // ffcc patch\n")
++ffcc_write_patched(gpu3d_gl_h ${CMAKE_CURRENT_BINARY_DIR}/melonds_src/GPU3D_OpenGL.h)
++set(MS ${CMAKE_CURRENT_BINARY_DIR}/melonds_src)
++
+ # GPU3D.cpp: hooks that see every GX command the geometry engine executes and every VBlank (for frame interpolation,
+ # which records each scene's command stream and swaps in a blended polygon list), and a replay mode in which the
+ # engine can be fed commands without raising GX FIFO interrupts or DMA requests on the console. The runtime declares
+@@ -68,6 +92,8 @@ ffcc_patch(gpu3d_src GPU3D.cpp "vtx->HiresPosition[0] = posX & 0x1FFF;"
+ # is in ffcc_stable_uv.inc, which is spliced into the start of SubmitPolygon).
+ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/ffcc_stable_uv.inc)
+ file(READ ${CMAKE_CURRENT_SOURCE_DIR}/ffcc_stable_uv.inc ffcc_stable_uv_body)
++set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/ph_upright.inc)
++file(READ ${CMAKE_CURRENT_SOURCE_DIR}/ph_upright.inc ph_upright_body)
+ string(REPLACE "\r\n" "\n" ffcc_stable_uv_body "${ffcc_stable_uv_body}")
+ ffcc_patch(gpu3d_src GPU3D.cpp "void GPU3D::SubmitPolygon() noexcept\n{\n"
+   "void GPU3D::SubmitPolygon() noexcept\n{\n${ffcc_stable_uv_body}")
+@@ -88,8 +114,44 @@ ffcc_patch(gpu3d_src GPU3D.cpp "bool FfccGxReplaying = false;\n"
+ # matrix read back by the game all see it, as on his, so the game's own culling follows the wider view.
+ ffcc_patch(gpu3d_src GPU3D.cpp "void GPU3D::UpdateClipMatrix() noexcept\n{\n    if (!ClipMatrixDirty) return;\n    ClipMatrixDirty = false;\n\n    memcpy(ClipMatrix, ProjMatrix, 16*4);\n    MatrixMult4x4(ClipMatrix, PosMatrix);\n}\n"
+   "void GPU3D::UpdateClipMatrix() noexcept\n{\n    // ffcc patch: the seam camera's view the matrix was made for (with the union, each list's own screen's: ffcc_seam_half)\n    const int ffcc_half = ffcc_seam_half(ffcc_seam_k, ffcc_seam_union, ffcc_seam_build_half);\n    // (and, when the game did not widen its projection, the wide texture's extra columns: x narrowed to 256 of them)\n    const int ffcc_wx = ffcc_seam_k >= 0 && FfccWideExtra > 0 && !FFCC_WIDE_ACTIVE ? FfccWideExtra : 0;\n    static int ffcc_seam_was[5] = {-1, 0x1000, 0, -1, 0};\n    const bool ffcc_seam_moved = ffcc_seam_was[0] != ffcc_seam_k || ffcc_seam_was[1] != ffcc_seam_s || ffcc_seam_was[2] != ffcc_seam_cy || ffcc_seam_was[3] != ffcc_half || ffcc_seam_was[4] != ffcc_wx;\n    if (!ClipMatrixDirty && !ffcc_seam_moved) return;\n    ClipMatrixDirty = false;\n    ffcc_seam_was[0] = ffcc_seam_k; ffcc_seam_was[1] = ffcc_seam_s; ffcc_seam_was[2] = ffcc_seam_cy; ffcc_seam_was[3] = ffcc_half; ffcc_seam_was[4] = ffcc_wx;\n\n    memcpy(ClipMatrix, ProjMatrix, 16*4);\n    MatrixMult4x4(ClipMatrix, PosMatrix);\n    if (ffcc_seam_k >= 0) ffcc_seam_clip(ClipMatrix, ffcc_seam_s, ffcc_seam_cy, ffcc_half); // ffcc patch\n    if (ffcc_wx) ffcc_seam_narrow_x(ClipMatrix, ffcc_wx); // ffcc patch\n}\n")
++# ph patch: the free camera's view (games/ph/frontend/src/ph_freecam.cpp, the Wind Waker style). The game keeps
++# drawing from its own camera; while ph_view_fix_on, a perspective clip matrix becomes Pos x C x Proj, C (Q12, the game's
++# view undone and the free camera's put in its place) set by the camera hook once a frame. Every polygon moves alike
++# (the field, people and things, water), and BoxTest, PosTest and the clip matrix the game reads back for its culling
++# see the free camera's view too. Flat (orthographic) projections, the 2D drawn in 3D, are left alone.
++ffcc_patch(gpu3d_src GPU3D.cpp "    if (NumPolygons >= 2048 || NumVertices+nverts > 6144)\n    {\n        LastStripPolygon = NULL;\n"
++  "    if (NumPolygons >= 2048 || NumVertices+nverts > 6144)\n    {\n        ph_poly_dropped++; // ph patch: counted for the free camera's log (polygon RAM full: the DS limit)\n        LastStripPolygon = NULL;\n")
++ffcc_patch(gpu3d_src GPU3D.cpp "            RenderClearAttr1 = ClearAttr1;\n"
++  "            RenderClearAttr1 = ClearAttr1;\n            if (ph_view_fix_on && ph_view_dark) RenderClearAttr1 = (ClearAttr1 & 0x3F008000) | (31u << 16); // ph patch: indoors, the free camera's view past the walls dark (opaque black), not the sky\n            ph_clear_attr = RenderClearAttr1; // ph patch: for the sky (gl_cinema.cpp)\n            if ((unsigned)NumPolygons > ph_poly_peak) ph_poly_peak = NumPolygons; // ph patch: the most polygons a frame, for the log\n")
++ffcc_patch(gpu3d_src GPU3D.cpp "void GPU3D::UpdateClipMatrix() noexcept\n{\n"
++  "extern \"C\" { int ph_view_fix_on = 0, ph_view_far = 2, ph_view_both_sides = 1, ph_view_billboards = 1, ph_fade_on = 0; unsigned ph_board_count = 0, ph_mtx_count = 0; float ph_fade_x = 0, ph_fade_y = 0, ph_fade_w = 0, ph_fade_up[3] = {0, 1, 0}, ph_fade_rx = 0.25f, ph_fade_ry = 0.45f; int ph_obj_cur = 0; s32 ph_obj_at[3] = {0, 0, 0}; unsigned short ph_poly_obj[8192]; unsigned short ph_obj_polys[1024]; unsigned char ph_obj_hit[1024]; unsigned ph_view_fix_ver = 0; s32 ph_view_fix[16] = {0x1000, 0, 0, 0, 0, 0x1000, 0, 0, 0, 0, 0x1000, 0, 0, 0, 0, 0x1000}; s32 ph_last_proj[16] = {0}, ph_game_proj[16] = {0}; float ph_view_zoom = 1.0f; int ph_view_dark = 0; unsigned ph_clear_attr = 0, ph_poly_dropped = 0, ph_poly_peak = 0; int ph_dump_left = 0; } // ph patch\nvoid GPU3D::UpdateClipMatrix() noexcept\n{\n    static unsigned ph_view_was = 0; // ph patch: rebuilt when the free camera's view changes\n    if (ph_view_was != ph_view_fix_ver) { ph_view_was = ph_view_fix_ver; ClipMatrixDirty = true; }\n")
++# (PH free camera: a polygon past the far plane is clipped there, not hidden whole as the DS does for polygons without
++# attribute bit 12: the game's huge sea quads cross the far plane from our view and the whole sea vanished)
++ffcc_patch(gpu3d_src GPU3D.cpp "if ((comp == 2) && (!(gpu.CurPolygonAttr & (1<<12)))) return 0;"
++  "if ((comp == 2) && (!(gpu.CurPolygonAttr & (1<<12))) && !ph_view_fix_on) return 0; // ph patch: clipped, not hidden, in the free camera")
++ffcc_patch(gpu3d_src GPU3D.cpp "void GPU3D::UpdateClipMatrix() noexcept\n{\n    static unsigned ph_view_was"
++  "${ph_upright_body}\nvoid GPU3D::UpdateClipMatrix() noexcept\n{\n    static unsigned ph_view_was")
++ffcc_patch(gpu3d_src GPU3D.cpp "    memcpy(ClipMatrix, ProjMatrix, 16*4);\n    MatrixMult4x4(ClipMatrix, PosMatrix);\n    if (ffcc_seam_k >= 0)"
++  "    memcpy(ClipMatrix, ProjMatrix, 16*4);\n    if (ph_view_fix_on && (ProjMatrix[3] != 0 || ProjMatrix[7] != 0 || ProjMatrix[11] != 0)) // ph patch: the free camera's view\n    {\n        memcpy(ph_game_proj, ProjMatrix, 16*4);\n        if (ph_view_zoom > 0.05f && ph_view_zoom < 0.999f) { ClipMatrix[0] = (s32)(ClipMatrix[0] * ph_view_zoom); ClipMatrix[5] = (s32)(ClipMatrix[5] * ph_view_zoom); } // (the free camera's wider view: the game's long lens widened)\n        memcpy(ph_last_proj, ClipMatrix, 16*4);\n        if (ph_dump_left > 0) { ph_dump_left--; fprintf(stderr, \"ph_dump seam=%d wx=%d pos=\", ffcc_seam_k, ffcc_wx); for (int ph_i = 0; ph_i < 16; ph_i++) fprintf(stderr, \"%d \", PosMatrix[ph_i]); fprintf(stderr, \"proj=\"); for (int ph_i = 0; ph_i < 16; ph_i++) fprintf(stderr, \"%d \", ProjMatrix[ph_i]); fprintf(stderr, \"\\n\"); } // (PH_FREECAM_DUMP: the views made, to check the free camera by)\n        const s32 ph_s = PosMatrix[0], ph_e = ph_s / 16; // (a sprite: the view's own axes, scaled; z squashed flat too - the grass tufts, cards facing the DS's camera)\n        const bool ph_board = ph_view_billboards && ph_s > 0 && std::abs(PosMatrix[5] - ph_s) < ph_e && (std::abs(PosMatrix[10] - ph_s) < ph_e || std::abs(PosMatrix[10]) < ph_e) && std::abs(PosMatrix[1]) < ph_e && std::abs(PosMatrix[2]) < ph_e && std::abs(PosMatrix[4]) < ph_e && std::abs(PosMatrix[6]) < ph_e && std::abs(PosMatrix[8]) < ph_e && std::abs(PosMatrix[9]) < ph_e;\n        ph_mtx_count++;\n        if (std::abs(PosMatrix[12] - ph_obj_at[0]) + std::abs(PosMatrix[13] - ph_obj_at[1]) + std::abs(PosMatrix[14] - ph_obj_at[2]) > 3 * 0x1000 && ph_obj_cur < 1023) // (a new object for the fade: its place in the view moved on)\n        {\n            ph_obj_cur++; ph_obj_polys[ph_obj_cur] = 0; ph_obj_hit[ph_obj_cur] = 0;\n            ph_obj_at[0] = PosMatrix[12]; ph_obj_at[1] = PosMatrix[13]; ph_obj_at[2] = PosMatrix[14];\n        }\n        double ph_k = 1;\n        const bool ph_vrot = ph_upright && ph_view_billboards && !ph_board && ph_is_view_rot(PosMatrix, ph_k);\n        ph_up_cur = ph_vrot ? ph_up_slot(PosMatrix) : -1;\n        if (ph_up_cur >= 0 && ph_up_tab[ph_up_cur].last > 0 && ph_up_tab[ph_up_cur].last <= kPhUpMaxPolys) // (a small card drawn unrotated: stood upright, facing the free camera)\n        {\n            ph_up_count++;\n            s32 ph_pm[16];\n            memcpy(ph_pm, PosMatrix, 16*4);\n            ph_upright_rot(ph_pm, ph_k);\n            MatrixMult4x4(ClipMatrix, ph_view_fix);\n            MatrixMult4x4(ClipMatrix, ph_pm);\n        }\n        else if (ph_board) // (a sprite facing the game's camera: moved to the free camera's view, still facing the screen)\n        {\n            ph_board_count++;\n            s32 ph_pm[16];\n            memcpy(ph_pm, PosMatrix, 16*4);\n            for (int ph_j = 0; ph_j < 4; ph_j++) ph_pm[12 + ph_j] = (s32)(((s64)PosMatrix[12] * ph_view_fix[ph_j] + (s64)PosMatrix[13] * ph_view_fix[4 + ph_j] + (s64)PosMatrix[14] * ph_view_fix[8 + ph_j] + (s64)PosMatrix[15] * ph_view_fix[12 + ph_j]) >> 12);\n            MatrixMult4x4(ClipMatrix, ph_pm);\n        }\n        else\n        {\n            MatrixMult4x4(ClipMatrix, ph_view_fix); // C x Proj\n            MatrixMult4x4(ClipMatrix, PosMatrix);\n        }\n        if (ph_view_far > 1) for (int ph_i = 2; ph_i < 16; ph_i += 4) ClipMatrix[ph_i] /= ph_view_far; // (the far plane ph_view_far times as far, the near one nearer: the game draws by w)\n    }\n    else\n        MatrixMult4x4(ClipMatrix, PosMatrix);\n    if (ffcc_seam_k >= 0)")
++# ph patch: the fade, whole objects: an object (polygons drawn with the view's place moving less than 3 units, not the
++# field: 300 polygons at most) any polygon of which faded fades all through, before the opaque and translucent ones are
++# parted.
++ffcc_patch(gpu3d_src GPU3D.cpp "                    // separate translucent polygons from opaque ones\n"
++  "                    if (ph_fade_on && ph_view_fix_on) // ph patch: the fade, whole objects\n                    {\n                        for (u32 ph_i = 0; ph_i < NumPolygons && ph_i < 2048; ph_i++)\n                        {\n                            Polygon* ph_p = &CurPolygonRAM[ph_i];\n                            const unsigned ph_o = ph_poly_obj[ph_i];\n                            if (ph_o > 0 && ph_o < 1024 && ph_obj_hit[ph_o] && ph_obj_polys[ph_o] <= 300 && !ph_p->Translucent && !ph_p->IsShadow && !ph_p->IsShadowMask && ((ph_p->Attr >> 16) & 0x1F) == 31)\n                            {\n                                ph_p->Attr = (ph_p->Attr & ~(0x1Fu << 16)) | (10u << 16);\n                                ph_p->Translucent = true;\n                                if (NumOpaquePolygons) NumOpaquePolygons--;\n                            }\n                        }\n                    }\n                    ph_obj_cur = 0; ph_obj_polys[0] = 0; ph_obj_hit[0] = 0; ph_up_gen++; ph_up_cur = -1; ph_obj_at[0] = ph_obj_at[1] = ph_obj_at[2] = 0;\n                    // separate translucent polygons from opaque ones\n")
++# ph patch: with the free camera's view on, what stands between it and Link fades (ph_fade_*, set by
++# games/ph/frontend/src/ph_freecam.cpp: Link's place on the screen and depth): an opaque polygon every corner of which is
++# well in front of him and that covers the box round him is drawn translucent. (Not shadows, not translucent ones.)
++ffcc_patch(gpu3d_src GPU3D.cpp "    poly->FacingView = facingview;\n\n    u32 texfmt = (TexParam >> 26) & 0x7;\n    u32 polyalpha = (CurPolygonAttr >> 16) & 0x1F;\n"
++  "    poly->FacingView = facingview;\n    if (ph_up_cur >= 0 && ph_view_fix_on && ph_up_tab[ph_up_cur].polys < 0xFFFE) ph_up_tab[ph_up_cur].polys++; // ph patch: upright cards, their size\n    // ph patch: indoors and in dungeons (ph_view_dark), a cutaway: an upright polygon (a wall, a pillar's side) wholly\n    // nearer the camera than Link is drawn all but invisible (translucent, alpha 1) - the room's near walls out of\n    // the way, the floor kept (Dillon 2026-12-21). Upright: its normal across our view's up (ph_up_eye) by under 0.6.\n    if (ph_cutaway && ph_view_dark && ph_view_fix_on && ph_fade_on && nverts >= 3 && nverts <= 10 && (ProjMatrix[3] != 0 || ProjMatrix[7] != 0 || ProjMatrix[11] != 0) && ph_last_proj[0] != 0 && ph_last_proj[5] != 0 && ph_last_proj[11] != 0)\n    {\n        bool ph_near = true;\n        float ph_e[3][3];\n        for (int ph_i = 0; ph_i < nverts && ph_near; ph_i++)\n            if (clippedvertices[ph_i].Position[3] <= 0 || clippedvertices[ph_i].Position[3] >= ph_fade_w * 0.9f) ph_near = false;\n        if (ph_near)\n        {\n            for (int ph_i = 0; ph_i < 3; ph_i++)\n            {\n                const float X = (float)clippedvertices[ph_i].Position[0], Y = (float)clippedvertices[ph_i].Position[1], W = (float)clippedvertices[ph_i].Position[3];\n                ph_e[ph_i][0] = X * 4096.0f / (float)ph_last_proj[0]; ph_e[ph_i][1] = Y * 4096.0f / (float)ph_last_proj[5]; ph_e[ph_i][2] = W * 4096.0f / (float)ph_last_proj[11];\n            }\n            const float ax = ph_e[1][0] - ph_e[0][0], ay = ph_e[1][1] - ph_e[0][1], az = ph_e[1][2] - ph_e[0][2];\n            const float bx = ph_e[2][0] - ph_e[0][0], by = ph_e[2][1] - ph_e[0][1], bz = ph_e[2][2] - ph_e[0][2];\n            const float nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;\n            const float nl = std::sqrt(nx * nx + ny * ny + nz * nz);\n            if (nl > 1e-6f && std::fabs((nx * ph_up_eye[0] + ny * ph_up_eye[1] + nz * ph_up_eye[2]) / nl) < 0.6f)\n            {\n                poly->Attr = (poly->Attr & ~(0x1Fu << 16)) | (1u << 16);\n                ph_cut_count++;\n            }\n        }\n    }\n\n    if (ph_fade_on && ph_view_fix_on && nverts >= 3 && ((CurPolygonAttr >> 16) & 0x1F) == 31 && (CurPolygonAttr & 0x30) != 0x30 && (ProjMatrix[3] != 0 || ProjMatrix[7] != 0 || ProjMatrix[11] != 0)) // ph patch: the fade (the scene's, not the flat screen pieces drawn without perspective: the doors' iris wipe and its black)\n    {\n        // (a polygon between the camera and Link: over one of five points of him on the screen, his middle, head, feet\n        // and sides, and nearer there than he is; 1 / w is straight across the screen, so it is taken at the point)\n        float ph_x[10], ph_y[10], ph_iw[10];\n        bool ph_ok = nverts <= 10;\n        for (int ph_i = 0; ph_i < nverts && ph_ok; ph_i++)\n        {\n            const s32 ph_w = clippedvertices[ph_i].Position[3];\n            if (ph_w <= 0) { ph_ok = false; break; }\n            ph_x[ph_i] = (float)clippedvertices[ph_i].Position[0] / ph_w; ph_y[ph_i] = (float)clippedvertices[ph_i].Position[1] / ph_w; ph_iw[ph_i] = 1.0f / ph_w;\n        }\n        bool ph_hit = false;\n        const float ph_sx[5] = {ph_fade_x, ph_fade_x, ph_fade_x, ph_fade_x - ph_fade_rx, ph_fade_x + ph_fade_rx};\n        const float ph_sy[5] = {ph_fade_y, ph_fade_y + ph_fade_ry, ph_fade_y - ph_fade_ry * 0.8f, ph_fade_y, ph_fade_y};\n        const float ph_link_iw = ph_fade_w > 0 ? 1.0f / ph_fade_w : 1e9f; // (ph_fade_w: a unit in front of Link, so his own polygons never count)\n        for (int ph_s = 0; ph_s < 5 && ph_ok && !ph_hit; ph_s++)\n            for (int ph_i = 1; ph_i + 1 < nverts && !ph_hit; ph_i++)\n            {\n                const float ax = ph_x[0], ay = ph_y[0], bx = ph_x[ph_i], by = ph_y[ph_i], cx = ph_x[ph_i + 1], cy = ph_y[ph_i + 1];\n                const float ph_d = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);\n                if (std::fabs(ph_d) < 1e-9f) continue;\n                const float ph_b0 = ((by - cy) * (ph_sx[ph_s] - cx) + (cx - bx) * (ph_sy[ph_s] - cy)) / ph_d;\n                const float ph_b1 = ((cy - ay) * (ph_sx[ph_s] - cx) + (ax - cx) * (ph_sy[ph_s] - cy)) / ph_d;\n                const float ph_b2 = 1.0f - ph_b0 - ph_b1;\n                if (ph_b0 < 0 || ph_b1 < 0 || ph_b2 < 0) continue;\n                if (ph_b0 * ph_iw[0] + ph_b1 * ph_iw[ph_i] + ph_b2 * ph_iw[ph_i + 1] > ph_link_iw) ph_hit = true;\n            }\n        if (ph_hit)\n        {\n            poly->Attr = (poly->Attr & ~(0x1Fu << 16)) | (10u << 16);\n            ph_obj_hit[ph_obj_cur] = 1;\n        }\n    }\n    { const ptrdiff_t ph_at = poly - &CurPolygonRAM[0]; if (ph_at >= 0 && ph_at < 2048) ph_poly_obj[ph_at] = (unsigned short)ph_obj_cur; if (ph_obj_polys[ph_obj_cur] < 65535) ph_obj_polys[ph_obj_cur]++; } // ph patch: each polygon's object, for the fade\n    u32 texfmt = (TexParam >> 26) & 0x7;\n    u32 polyalpha = (poly->Attr >> 16) & 0x1F;\n")
++# ph patch: with the free camera's view on, both sides of every polygon are drawn (the DS's maps leave out the backs
++# of what its own view never shows; ph_view_both_sides, PH_FREECAM_BACKFACES=0 off), except what is wholly in front of
++# Link: there a wall seen from behind (a room's near wall, from outside) is left out as the DS does, a dollhouse view.
++ffcc_patch(gpu3d_src GPU3D.cpp "        if (!(CurPolygonAttr & (1<<7)))\n"
++  "        if (!(CurPolygonAttr & (1<<7)) && !(ph_view_fix_on && ph_view_both_sides && !(ph_fade_on && v0->Position[3] < ph_fade_w * 0.95f && v1->Position[3] < ph_fade_w * 0.95f && v2->Position[3] < ph_fade_w * 0.95f))) // ph patch\n")
++ffcc_patch(gpu3d_src GPU3D.cpp "        if (!(CurPolygonAttr & (1<<6)))\n"
++  "        if (!(CurPolygonAttr & (1<<6)) && !(ph_view_fix_on && ph_view_both_sides && !(ph_fade_on && v0->Position[3] < ph_fade_w * 0.95f && v1->Position[3] < ph_fade_w * 0.95f && v2->Position[3] < ph_fade_w * 0.95f))) // ph patch\n")
+ ffcc_patch(gpu3d_src GPU3D.cpp "bool FfccGxReplaying = false;\n"
+-  "bool FfccGxReplaying = false;\n}\n#include \"ntr/seam_camera.h\" // ffcc patch: the seam camera\n#include \"ntr/seam_union.h\" // ffcc patch: the union (Phantom Hourglass)\nextern \"C\" { int ffcc_seam_k = -1; int32_t ffcc_seam_s = 0x1000, ffcc_seam_cy = 0; int ffcc_seam_build_half = -1, ffcc_seam_union = 0, ffcc_union_good = -1, ffcc_union_bad = 0;\n    int ffcc_union_matched = 0, ffcc_union_inliers = 0, ffcc_union_keep = 0, ffcc_union_have_good = 0, ffcc_union_probe = 0, ffcc_union_model = 0, ffcc_union_added = 0;\n    uint64_t ffcc_poly_key[4096]; unsigned char ffcc_poly_clipped[4096]; } // (each polygon RAM entry's key, and whether the view cut it)\n// The seam camera's picture is as wide as the wide texture whether or not the game widened its projection (a boss\n// fight's camera may not be the one the widescreen hook widens): the viewport fills it, and UpdateClipMatrix widens x.\n#define FFCC_WIDE_VIEW (FFCC_WIDE_ACTIVE || ffcc_seam_k >= 0)\nstatic int ffcc_seam_vp_tail = 0; // VBlanks the full-screen viewport still follows the scene after the seam camera\nnamespace melonDS\n{\n")
++  "bool FfccGxReplaying = false;\n}\n#include \"ntr/seam_camera.h\" // ffcc patch: the seam camera\n#include \"ntr/seam_union.h\" // ffcc patch: the union (Phantom Hourglass)\nextern \"C\" { int ffcc_seam_k = -1; int32_t ffcc_seam_s = 0x1000, ffcc_seam_cy = 0; int ffcc_seam_build_half = -1, ffcc_seam_union = 0, ffcc_union_good = -1, ffcc_union_bad = 0;\n    int ffcc_union_matched = 0, ffcc_union_inliers = 0, ffcc_union_keep = 0, ffcc_union_have_good = 0, ffcc_union_probe = 0, ffcc_union_model = 0, ffcc_union_added = 0;\n    uint64_t ffcc_poly_key[16384]; unsigned char ffcc_poly_clipped[16384]; } // (each polygon RAM entry's key, and whether the view cut it)\n// The seam camera's picture is as wide as the wide texture whether or not the game widened its projection (a boss\n// fight's camera may not be the one the widescreen hook widens): the viewport fills it, and UpdateClipMatrix widens x.\n#define FFCC_WIDE_VIEW (FFCC_WIDE_ACTIVE || ffcc_seam_k >= 0)\nstatic int ffcc_seam_vp_tail = 0; // VBlanks the full-screen viewport still follows the scene after the seam camera\nnamespace melonDS\n{\n")
+ # The union (runtime/include/ntr/seam_union.h; Phantom Hourglass): each polygon's key (attributes, texture, palette and
+ # its vertices' texture coordinates, before the view cuts it) and whether the view cut it, kept by its place in polygon
+ # RAM (GPU.cpp matches the two screens' lists by it); the list being filled is the other screen's after each swap.
+@@ -99,12 +161,54 @@ ffcc_patch(gpu3d_src GPU3D.cpp "    Polygon* poly = &CurPolygonRAM[NumPolygons++
+   "    Polygon* poly = &CurPolygonRAM[NumPolygons++];\n    {   // ffcc patch: the union's key\n        const ptrdiff_t ffcc_at = poly - &PolygonRAM[0];\n        bool ffcc_cut = nverts != ffcc_n0;\n        for (int i = 0; i < nverts; i++) ffcc_cut = ffcc_cut || clippedvertices[i].Clipped;\n        if (ffcc_at >= 0 && ffcc_at < 4096) ffcc_poly_key[ffcc_at] = ffcc_key, ffcc_poly_clipped[ffcc_at] = ffcc_cut ? 1 : 0;\n    }\n")
+ ffcc_patch(gpu3d_src GPU3D.cpp "        if (FlushRequest)\n        {\n            CurRAMBank = CurRAMBank?0:1;\n"
+   "        if (FlushRequest)\n        {\n            if (ffcc_seam_build_half >= 0) ffcc_seam_build_half ^= 1; // ffcc patch: the union (the other screen's list next)\n            CurRAMBank = CurRAMBank?0:1;\n")
++ffcc_patch(gpu3d_src GPU3D.cpp "void GPU3D::DoSavestate(Savestate* file) noexcept\n{\n"
++  "// ffcc patch: a save state keeps the DS's polygon RAM layout (2048 polygons, 6144 vertices a bank), so states from\n// before the RAM grew still load: an index in it and one in ours, each way (UINT32_MAX: past what a state holds).\nstatic u32 ffcc_vnew(u32 i) { return i == UINT32_MAX ? i : (i / 6144) * FfccMaxVertices + i % 6144; }\nstatic u32 ffcc_vold(u32 i) { const u32 b = i / FfccMaxVertices, o = i % FfccMaxVertices; return o < 6144 ? b * 6144 + o : UINT32_MAX; }\nstatic u32 ffcc_pnew(u32 i) { return i == UINT32_MAX ? i : (i / 2048) * FfccMaxPolygons + i % 2048; }\nstatic u32 ffcc_pold(u32 i) { const u32 b = i / FfccMaxPolygons, o = i % FfccMaxPolygons; return o < 2048 ? b * 2048 + o : UINT32_MAX; }\nint FfccPolyCap = FfccMaxPolygons, FfccVertCap = FfccMaxVertices;\n\nvoid GPU3D::DoSavestate(Savestate* file) noexcept\n{\n")
++ffcc_patch(gpu3d_src GPU3D.cpp "        u32 index = LastStripPolygon ? (u32)(LastStripPolygon - &PolygonRAM[0]) : UINT32_MAX;"
++  "        u32 index = LastStripPolygon ? ffcc_pold((u32)(LastStripPolygon - &PolygonRAM[0])) : UINT32_MAX; // ffcc patch")
++ffcc_patch(gpu3d_src GPU3D.cpp "        LastStripPolygon = (index == UINT32_MAX) ? nullptr : &PolygonRAM[index];"
++  "        LastStripPolygon = (index == UINT32_MAX) ? nullptr : &PolygonRAM[ffcc_pnew(index)]; // ffcc patch")
++ffcc_patch(gpu3d_src GPU3D.cpp "    file->Var32(&NumVertices);\n    file->Var32(&NumPolygons);\n"
++  "    { // ffcc patch: the DS's counts at most (what a state holds)\n        u32 ffcc_nv = std::min<u32>(NumVertices, 6144), ffcc_np = std::min<u32>(NumPolygons, 2048);\n        if (file->Saving) { file->Var32(&ffcc_nv); file->Var32(&ffcc_np); }\n        else { file->Var32(&NumVertices); file->Var32(&NumPolygons); }\n    }\n")
++ffcc_patch(gpu3d_src GPU3D.cpp "    for (Vertex& vtx : VertexRAM)\n    {\n        vtx.DoSavestate(file);\n    }\n"
++  "    for (u32 ffcc_i = 0; ffcc_i < 6144 * 2; ffcc_i++) // ffcc patch: the DS's layout\n    {\n        VertexRAM[ffcc_vnew(ffcc_i)].DoSavestate(file);\n    }\n")
++ffcc_patch(gpu3d_src GPU3D.cpp "        Polygon* poly = &PolygonRAM[i];"
++  "        Polygon* poly = &PolygonRAM[ffcc_pnew(i)]; // ffcc patch")
++ffcc_patch(gpu3d_src GPU3D.cpp "                u32 index = ptr ? (u32)(ptr - &VertexRAM[0]) : UINT32_MAX;"
++  "                u32 index = ptr ? ffcc_vold((u32)(ptr - &VertexRAM[0])) : UINT32_MAX; // ffcc patch")
++ffcc_patch(gpu3d_src GPU3D.cpp "                poly->Vertices[j] = index == UINT32_MAX ? nullptr : &VertexRAM[index];"
++  "                poly->Vertices[j] = index == UINT32_MAX ? nullptr : &VertexRAM[ffcc_vnew(index)]; // ffcc patch")
++ffcc_patch(gpu3d_src GPU3D.cpp "    file->Var32(&RenderNumPolygons);\n"
++  "    { // ffcc patch: the DS's count at most\n        u32 ffcc_rn = std::min<u32>(RenderNumPolygons, 2048);\n        if (file->Saving) file->Var32(&ffcc_rn); else file->Var32(&RenderNumPolygons);\n    }\n")
++ffcc_patch(gpu3d_src GPU3D.cpp "        for (const Polygon* p : RenderPolygonRAM)\n        {\n            u32 index = p ? (p - &PolygonRAM[0]) : UINT32_MAX;\n"
++  "        for (int ffcc_i = 0; ffcc_i < 2048; ffcc_i++) // ffcc patch: the DS's layout\n        {\n            const Polygon* p = RenderPolygonRAM[ffcc_i];\n            u32 index = p ? ffcc_pold((u32)(p - &PolygonRAM[0])) : UINT32_MAX;\n")
++ffcc_patch(gpu3d_src GPU3D.cpp "        for (int i = 0; i < RenderPolygonRAM.size(); ++i)"
++  "        for (int i = 0; i < 2048; ++i) // ffcc patch: the DS's layout")
++ffcc_patch(gpu3d_src GPU3D.cpp "            RenderPolygonRAM[i] = index == UINT32_MAX ? nullptr : &PolygonRAM[index];"
++  "            RenderPolygonRAM[i] = index == UINT32_MAX ? nullptr : &PolygonRAM[ffcc_pnew(index)]; // ffcc patch")
++ffcc_patch(gpu3d_src GPU3D.cpp "&VertexRAM[CurRAMBank ? 6144 : 0]"
++  "&VertexRAM[CurRAMBank ? FfccMaxVertices : 0]")
++ffcc_patch(gpu3d_src GPU3D.cpp "&PolygonRAM[CurRAMBank ? 2048 : 0]"
++  "&PolygonRAM[CurRAMBank ? FfccMaxPolygons : 0]")
++ffcc_patch(gpu3d_src GPU3D.cpp "    if (NumPolygons >= 2048 || NumVertices+nverts > 6144)\n"
++  "    if (NumPolygons >= (u32)FfccPolyCap || NumVertices+nverts > (u32)FfccVertCap) // ffcc patch: the cap\n")
++ffcc_patch(gpu3d_src GPU3D.cpp "<= 2048 &&"
++  "<= FfccPolyCap &&")
++ffcc_patch(gpu3d_src GPU3D.cpp "<= 6144 && NumPolygons < 1900 && NumVertices < 5700"
++  "<= FfccVertCap && NumPolygons < (u32)FfccPolyCap - 148 && NumVertices < (u32)FfccVertCap - 444")
++ffcc_patch(gpu3d_src GPU3D.cpp "ph_i < NumPolygons && ph_i < 2048"
++  "ph_i < NumPolygons && ph_i < (u32)FfccMaxPolygons")
++ffcc_patch(gpu3d_src GPU3D.cpp "ph_at < 2048)"
++  "ph_at < FfccMaxPolygons)")
++ffcc_patch(gpu3d_src GPU3D.cpp "ffcc_at < 4096)"
++  "ffcc_at < FfccMaxPolygons * 2)")
+ ffcc_write_patched(gpu3d_src ${CMAKE_CURRENT_BINARY_DIR}/melonds_patched/GPU3D.cpp)
+ 
+ # GPU3D_OpenGL.cpp: with FfccWideExtra set, the 3D texture is (256 + 2 * extra) pixels wide (a widescreen picture; the
+ # geometry engine's viewport and the game's projection are widened to match, a game hook sets them).
+ file(READ ${MS}/GPU3D_OpenGL.cpp gpu3d_gl_src)
+ string(REPLACE "\r\n" "\n" gpu3d_gl_src "${gpu3d_gl_src}")
++ffcc_patch(gpu3d_gl_src GPU3D_OpenGL.cpp "bool GLRenderer3D::Init()\n{\n"
++  "bool GLRenderer3D::Init()\n{\n    FfccPolyCap = FfccMaxPolygons, FfccVertCap = FfccMaxVertices; // ffcc patch: the polygon RAM past the DS's\n")
+ ffcc_patch(gpu3d_gl_src GPU3D_OpenGL.cpp "    if (betterpolygons == BetterPolygons && scale == ScaleFactor)\n        return;\n"
+   "    if (betterpolygons == BetterPolygons && scale == ScaleFactor && ScreenW == (256 + 2 * FfccWideExtra) * scale) // ffcc patch\n        return;\n")
+ ffcc_patch(gpu3d_gl_src GPU3D_OpenGL.cpp "    ScreenW = 256 * scale;\n"
+@@ -342,6 +446,14 @@ ffcc_patch(gpu2d_gl_src GPU2D_OpenGL.cpp "    glDisable(GL_SCISSOR_TEST);\n}\n\n
+ 
+ void GLRenderer2D::DrawSprites(u32 line)
+ ]=])
++# ph patch: the Menu button's picture hidden (ph_hide_menu_button, the PH free camera on: Dillon 2026-12-21; Start, and a
++# touch there, still work): the 32x16 sprite cluster at the bottom-left edge, not the bar that slides out from it.
++ffcc_patch(gpu2d_gl_src GPU2D_OpenGL.cpp "        glUniform4fv(glGetUniformLocation(SpriteShader, \"uHud\"), 128, &hud[0][0]);\n"
++  "        if (GPU2D.Num == 0 && !window) // ph patch: the message box (a conversation's sprites, rows 96 to 180), scaled about the bottom middle\n        {\n            float ph_mb[8] = {0, 1e9f, 1e9f, -1e9f, -1e9f, 128.0f, 188.0f, ph_msg_box_pct / 100.0f};\n            if (ph_msg_box_pct > 0 && ph_msg_box_pct < 100)\n                for (int i = 0; i < NumSprites && i < 128; i++)\n                {\n                    const auto& sp = SpriteConfig.uOAM[i];\n                    int sx = sp.Position[0], sy = sp.Position[1] & 0xFF;\n                    if (sy >= 224) sy -= 256;\n                    const int ex = sx + sp.BoundSize[0], ey = sy + sp.BoundSize[1];\n                    if (sp.OBJMode == 2 || sy < 96 || ey > 180 || ex <= 0 || sx >= 256) continue;\n                    hud[i][0] = ph_mb[5]; hud[i][1] = ph_mb[6]; hud[i][2] = 0; hud[i][3] = ph_mb[7];\n                    ph_mb[0] = 1; ph_mb[1] = std::min(ph_mb[1], (float)sx); ph_mb[2] = std::min(ph_mb[2], (float)sy);\n                    ph_mb[3] = std::max(ph_mb[3], (float)ex); ph_mb[4] = std::max(ph_mb[4], (float)ey);\n                }\n            memcpy(ph_msg_box, ph_mb, sizeof ph_mb);\n        }\n        if (GPU2D.Num == 0 && !window && ph_hide_menu_button) // ph patch: the Menu button (its sprites in the bottom-left corner, under 48 across, from row 160), hidden: drawn at no size\n            for (int i = 0; i < NumSprites && i < 128; i++)\n            {\n                const auto& sp = SpriteConfig.uOAM[i];\n                const int sx = sp.Position[0], sy = sp.Position[1] & 0xFF;\n                if (sp.OBJMode != 2 && sx >= -8 && sx < 48 && sx + sp.BoundSize[0] <= 56 && sy >= 160 && sy < 192 && sp.BoundSize[1] <= 32) hud[i][3] = 0.0f; // (the button and its scroll end, slid down while a message is up)\n            }\n        glUniform4fv(glGetUniformLocation(SpriteShader, \"uHud\"), 128, &hud[0][0]);\n")
++ffcc_patch(gpu2d_gl_src GPU2D_OpenGL.cpp "int FfccHudSides = 0; // ph patch\n"
++  "int FfccHudSides = 0; // ph patch\nextern \"C\" { int ph_hide_menu_button = 0; int ph_msg_box_pct = 0; float ph_msg_box[8] = {0}; } // ph patch: the Menu button's picture hidden; the message box scaled (on, x0, y0, x1, y1, anchor x, y, scale)\n")
++ffcc_patch(gpu2d_gl_src GPU2D_OpenGL.cpp "if (GPU2D.Num == 0 && !window && (FfccHudEdges || FfccHudScale != 100))"
++  "if (GPU2D.Num == 0 && !window && (FfccHudEdges || FfccHudScale != 100 || ph_hide_menu_button)) // ph patch: (or the Menu button hidden)")
+ ffcc_write_patched(gpu2d_gl_src ${CMAKE_CURRENT_BINARY_DIR}/melonds_patched/GPU2D_OpenGL.cpp)
+ 
+ # NDSCart.cpp: fast cartridge transfers. The game reads the card with the CPU waiting on every word, at the card's
+@@ -410,6 +522,8 @@ ffcc_write_patched(spi_src ${CMAKE_CURRENT_BINARY_DIR}/melonds_patched/SPI.cpp)
+ # made GLSL ES by gles_compute_fixes.cmake (written beside it, so its #include "GPU3D_Compute_shaders.h" finds that).
+ # tools/check_gles_compute.py checks them.
+ file(READ ${MS}/GPU3D_Compute.cpp gpu3d_compute_src)
++ffcc_patch(gpu3d_compute_src GPU3D_Compute.cpp "bool ComputeRenderer3D::Init()\n{\n"
++  "bool ComputeRenderer3D::Init()\n{\n    FfccPolyCap = 2048, FfccVertCap = 6144; // ffcc patch: its buffers are the DS's\n")
+ string(REPLACE "\r\n" "\n" gpu3d_compute_src "${gpu3d_compute_src}")
+ ffcc_patch(gpu3d_compute_src GPU3D_Compute.cpp "namespace melonDS\n{\n\nComputeRenderer3D::ComputeRenderer3D"
+   "namespace melonDS\n{\n\nextern int FfccWideExtra; // ph patch\nint FfccComputeOutputWidth = 0; // ph patch: padded width in DS pixels for the 2D compositor's texture coordinates\n\nComputeRenderer3D::ComputeRenderer3D")
+@@ -649,7 +763,7 @@ u32 TexcacheOpenGLLoader::FfccMaxSide() const
+ void TexcacheOpenGLLoader::DeleteTexture(GLuint handle)
+ ")
+ ffcc_write_patched(texcache_gl_src ${CMAKE_CURRENT_BINARY_DIR}/melonds_patched/GPU3D_TexcacheOpenGL.cpp)
+-foreach(f GPU3D_OpenGL.h GPU3D_Compute.h GPU_OpenGL.h GPU3D_Texcache.cpp)
++foreach(f GPU3D_OpenGL.h GPU3D_Compute.h GPU_OpenGL.h GPU3D_Texcache.cpp)  # (GPU3D_OpenGL.h: the copy in melonds_src, patched)
+   configure_file(${MS}/${f} ${CMAKE_CURRENT_BINARY_DIR}/melonds_patched/${f} COPYONLY)
+ endforeach()
+ 
+diff --git a/engine/third_party/ph_upright.inc b/engine/third_party/ph_upright.inc
+new file mode 100644
+index 0000000..b312cb3
+--- /dev/null
++++ b/engine/third_party/ph_upright.inc
+@@ -0,0 +1,62 @@
++// ph patch: upright cards (games/ph/frontend/src/ph_freecam.cpp). Phantom Hourglass's grass tufts (and the like) are
++// small flat cards modelled leaning back toward the DS's fixed camera, drawn unrotated in the world: their PosMatrix's
++// rotation is the game's view's own (scaled). Seen from the free camera they lie tilted. A small one (at most
++// kPhUpMaxPolys polygons last frame at that place: so not a house, a rock or a fence drawn unrotated too) is stood
++// upright instead and turned to face the free camera about the vertical: its mesh taken as the DS showed it (the game's
++// view, screen-aligned) and set in the world facing our camera's way (ph_up_s, ph_up_c: its back's direction).
++extern "C" { int ph_cutaway = 1; float ph_up_eye[3] = {0, 1, 0}; unsigned ph_cut_count = 0; int ph_upright = 0; s32 ph_game_view[12] = {0x1000, 0, 0, 0, 0x1000, 0, 0, 0, 0x1000, 0, 0, 0}; float ph_up_s = 0, ph_up_c = 1; unsigned ph_up_count = 0; }
++namespace {
++struct PhUpSlot { s32 x, y, z; u16 polys, last; u32 gen; };
++PhUpSlot ph_up_tab[4096];
++u32 ph_up_gen = 2;
++int ph_up_cur = -1;
++constexpr u16 kPhUpMaxPolys = 12;
++// Is m's rotation (a 4x4's 3x3) the game's view's, scaled? (`k`: the scale)
++bool ph_is_view_rot(const s32* m, double& k) {
++    const double r0 = std::sqrt((double)m[0] * m[0] + (double)m[1] * m[1] + (double)m[2] * m[2]);
++    if (r0 < 64) return false;
++    k = r0 / 4096.0;
++    const double e = r0 / 24.0;
++    static const int mi[9] = {0, 1, 2, 4, 5, 6, 8, 9, 10};
++    for (int i = 0; i < 9; i++)
++        if (std::fabs(m[mi[i]] - k * ph_game_view[i]) > e) return false;
++    return true;
++}
++// The slot for the object at m's place (in the world, to 1/16 unit: the game's view's place taken out), this frame's.
++int ph_up_slot(const s32* m) {
++    const double t[3] = {(double)m[12] - ph_game_view[9], (double)m[13] - ph_game_view[10], (double)m[14] - ph_game_view[11]};
++    s32 w[3];
++    for (int j = 0; j < 3; j++)
++        w[j] = (s32)std::lround((t[0] * ph_game_view[3 * j] + t[1] * ph_game_view[3 * j + 1] + t[2] * ph_game_view[3 * j + 2]) / (4096.0 * 256.0));
++    const u32 h = ((u32)w[0] * 73856093u ^ (u32)w[1] * 19349663u ^ (u32)w[2] * 83492791u) & 4095u;
++    for (u32 i = 0; i < 8; i++) {
++        PhUpSlot& sl = ph_up_tab[(h + i) & 4095u];
++        if (sl.gen != 0 && sl.x == w[0] && sl.y == w[1] && sl.z == w[2]) {
++            if (sl.gen != ph_up_gen) {
++                sl.last = sl.gen + 1 == ph_up_gen ? sl.polys : 0xFFFF;
++                sl.polys = 0, sl.gen = ph_up_gen;
++            }
++            return (int)((h + i) & 4095u);
++        }
++        if (sl.gen == 0 || sl.gen + 2 < ph_up_gen) {
++            sl.x = w[0], sl.y = w[1], sl.z = w[2], sl.polys = 0, sl.last = 0xFFFF, sl.gen = ph_up_gen;
++            return (int)((h + i) & 4095u);
++        }
++    }
++    return -1;
++}
++// m's rotation made k x (G x Ry x G): the card as the game's view showed it, stood in the world facing our way.
++void ph_upright_rot(s32* m, double k) {
++    double g[3][3], ry[3][3] = {{ph_up_c, 0, -ph_up_s}, {0, 1, 0}, {ph_up_s, 0, ph_up_c}}, a[3][3] = {}, r[3][3] = {};
++    for (int i = 0; i < 3; i++)
++        for (int j = 0; j < 3; j++) g[i][j] = ph_game_view[3 * i + j] / 4096.0;
++    for (int i = 0; i < 3; i++)
++        for (int j = 0; j < 3; j++)
++            for (int q = 0; q < 3; q++) a[i][j] += g[i][q] * ry[q][j];
++    for (int i = 0; i < 3; i++)
++        for (int j = 0; j < 3; j++)
++            for (int q = 0; q < 3; q++) r[i][j] += a[i][q] * g[q][j];
++    for (int i = 0; i < 3; i++)
++        for (int j = 0; j < 3; j++) m[4 * i + j] = (s32)std::lround(r[i][j] * k * 4096.0);
++}
++}  // namespace
+diff --git a/games/ph/frontend/config/azee/hooks.txt b/games/ph/frontend/config/azee/hooks.txt
+index c3ed937..59e5885 100644
+--- a/games/ph/frontend/config/azee/hooks.txt
++++ b/games/ph/frontend/config/azee/hooks.txt
+@@ -23,6 +23,7 @@ ov000 02088014 before ph_camera_test            # camera: an actor's bounding sp
+ # The free camera (frontend/src/ph_freecam.cpp; LinkFarore's PH-PC-Recomp hle.txt): the camera's update has placed it.
+ # USA only: the free camera's camera table (0x02056BE4) is not known for the Europe release.
+ ov000 02087040 after  ph_camera_update          # camera: update (runs its active controller)
++ov000 0208a404 after  ph_freecam_tiles          # camera: the map's tiles under the DS screen (cam + 800..803): all of them
+ # The game's own camera code works from the position the game gave the camera, not the free camera's: its step, its update,
+ # and a change of its controller.
+ ov000 02086d48 at     ph_freecam_restore =e92d4038      # camera: step: push {r3-r5, lr}
+diff --git a/games/ph/frontend/src/main.cpp b/games/ph/frontend/src/main.cpp
+index 4936d59..1ee7bbb 100644
+--- a/games/ph/frontend/src/main.cpp
++++ b/games/ph/frontend/src/main.cpp
+@@ -74,6 +74,7 @@
+ #include "layout.hpp"
+ #include "single_layers.hpp"
+ #include "single_draw.hpp"
++extern "C" int ph_msg_box_pct;  // (engine/third_party/CMakeLists.txt, the GPU2D patch: the message box scaled, percent)
+ #include "title_words.hpp"
+ #include "single_screen.hpp"
+ #include "log_file.hpp"
+@@ -390,6 +391,7 @@ struct Settings {
+     bool menu_pause = true;    // the game waits while the menu is open (Pause in this menu)
+     int mouse = 2;             // where the mouse may go during play (MouseFrame): 0 free, 1 drag, 2 always
+     bool hd_text = false; // render OBJ dialogue text with an embedded vector TrueType font
++    int message_box_size = 75; // the message box over the field, percent of its old size (under 100: at the bottom; Dillon 2026-12-21: 75)
+     int frame_rate = 0;   // 3D frame rate: 0 Off, 1 60, 2 120, 3 144, 4 165, 5 240
+     bool interp = false;  // 3D at 60 fps: the game's 30 fps 3D blended (synced with frame_rate > 0)
+     int cinema_bars = 0;  // black bars: 0 off, 1 in cutscenes, 2 always (Runtime::set_cinema)
+@@ -466,6 +468,7 @@ Settings load_settings(const fs::path& p) {
+             if (parsed >= kLangAuto) s.language = parsed;
+         }
+         else if (k == "hd_text") s.hd_text = v == "1";
++        else if (k == "text_box_size") s.message_box_size = std::clamp(std::atoi(v.c_str()), 25, 100);
+         else if (k == "frame_rate") {
+             s.frame_rate = std::clamp(std::atoi(v.c_str()), 0, 5);
+             has_frame_rate = true;
+@@ -548,6 +551,7 @@ void save_settings(const fs::path& p, const Settings& s) {
+     f << "menu_pause=" << (s.menu_pause ? 1 : 0) << "\n";
+     f << "mouse=" << (s.mouse == 0 ? "free" : s.mouse == 1 ? "drag" : "screen") << "\n";
+     f << "hd_text=" << (s.hd_text ? 1 : 0) << "\n";
++    f << "text_box_size=" << s.message_box_size << "\n";
+     f << "frame_rate=" << s.frame_rate << "\n";
+     f << "cinema_bars=" << s.cinema_bars << "\n";
+     f << "cinema_dof=" << s.cinema_dof << "\n";
+@@ -613,6 +617,7 @@ ntr::VideoSettings video_for(const Settings& s) {
+ //   <frame> shout [frames]   <frame> lid [frames]   (the lid closed for that many frames, default 30, then open)
+ //   <frame> savestate N   <frame> loadstate N   <frame> quit
+ //   <frame> devstate save|load   (a dev state, dev_states.hpp: a quick save, and the newest one back)
++//   <frame> rstick x,y [frames]   (the right stick, -1 .. 1 each way: the free camera's, which a script may steer)
+ struct ScriptStep {
+     uint64_t frame = 0, frames = 4;
+     uint32_t buttons = 0;
+@@ -625,6 +630,8 @@ struct ScriptStep {
+     int save_slot = 0, load_slot = 0;  // savestate N / loadstate N
+     int sandbox = 0;  // sandbox on (1) / off (2): the dev sandbox (save_sink.hpp)
+     int dev_state = 0;  // devstate save (1) / load (2): a dev state (dev_states.hpp)
++    bool rstick = false;  // rstick x,y: the right stick held there
++    float rx = 0, ry = 0;
+ };
+ 
+ uint32_t button_bit(std::string name) {
+@@ -678,6 +685,13 @@ bool load_script(const fs::path& p, std::vector<ScriptStep>& out, std::string& e
+             s.dev_state = arg == "save" ? 1 : 2;
+         } else if (cmd == "shot") {
+             std::getline(ss >> std::ws, s.shot);
++        } else if (cmd == "rstick") {
++            ss >> arg;
++            if (std::sscanf(arg.c_str(), "%f,%f", &s.rx, &s.ry) != 2)
++                return error = p.string() + ":" + std::to_string(n) + ": rstick needs x,y", false;
++            s.rstick = true;
++            uint64_t frames;
++            if (ss >> frames) s.frames = frames;
+         } else if (cmd == "press" || cmd == "touch") {
+             ss >> arg;
+             if (cmd == "press") {
+@@ -951,6 +965,7 @@ public:
+         bool blow_sample = (live && s_.blow_sample.load()) || blow_tap;
+         bool shout = live && s_.shout.load();
+         bool quit = false;
++        script_rstick_ = false, script_rx_ = script_ry_ = 0;
+         for (const ScriptStep& st : script_) {
+             if (st.frame == f) {
+                 if (st.quit) quit = true;
+@@ -967,6 +982,7 @@ public:
+                 if (st.tx >= 0) touching = true, tx = st.tx, ty = st.ty;
+                 if (st.blow) blow = true, blow_sample = true;
+                 if (st.shout) shout = true;
++                if (st.rstick) script_rstick_ = true, script_rx_ = st.rx, script_ry_ = st.ry;
+             }
+         }
+         // A touch sequence in progress (touch_seq.hpp: the vehicle controls' taps and drags) comes first: nothing else
+@@ -1052,6 +1068,16 @@ public:
+         // the right stick brings it up anywhere, a cutscene too.
+         const uint32_t pc = rt_->peek32(0x027E0FB8);  // gPlayerControl; +0x7C: Link moves this frame
+         const bool link_free = pc >= 0x02000000 && pc < 0x02400000 && (rt_->peek32(pc + 0x7C) & 0xFF) != 0;
++        // The free camera's recentre on the left trigger (LT / L2, Dillon 2026-12-21; on foot nothing else reads the
++        // triggers): the camera round behind Link, the way he last walked, as Wind Waker's L. (A pull past 60%, again
++        // once let go below 30%; in a script, its L stands for the trigger.)
++        {
++            const int lt = live ? s_.trigger_l.load() : ((held & ntr::KeyL) ? 1000 : 0);
++            if (lt > 600 && !lt_down_) {
++                lt_down_ = true;
++                if (free_cam_steer_last_ && link_free) ph::freecam::state().recenter();
++            } else if (lt < 300) lt_down_ = false;
++        }
+         // (the Item hold setting's Toggle: a press of L or R keeps it held for the game until pressed again - not in
+         // the temple's hall, where they choose the floor)
+         hold_.step(live && pad_play && s_.item_hold.load() == 1, link_free && ph::temple::picker_text().empty(),
+@@ -1147,20 +1173,31 @@ public:
+         // The free camera (the Free camera setting, ph_freecam.hpp): in plain play on land the right stick turns the
+         // camera round Link instead of bringing up the pointer. The USA release's addresses: off on the Europe one.
+         bool free_cam_steer = false;
++        bool free_cam_stick = false;  // (the right stick is the free camera's, not the pointer's, even while Link is busy)
+         {
+             const bool enabled = s_.free_cam.load() && !s_.europe;
+             const char* course = ph::warp::course_name(ph::warp::current_course());
+             const auto is = [course](const char* name) { return course && std::strcmp(course, name) == 0; };
+             const bool on = enabled && rt_->peek32(ph::freecam::kGameMode) == 2 && !is("sea") && !is("boss_last2") &&
+                             !is("demo_title") && !boat_on && rt_->peek32(ph::freecam::kUiMode) == 1;
+-            free_cam_steer = on && live && !message && !cutscene && link_free && !aiming;
++            const bool cam_live = live || !script_.empty();  // (a script steers the free camera with rstick)
++            free_cam_steer = on && cam_live && !message && !cutscene && link_free && !aiming;
++            free_cam_steer_last_ = free_cam_steer && ph::freecam::style() == ph::freecam::Style::WindWaker;
++            free_cam_stick = on && live && !message && !cutscene && !aiming;
+             const uint32_t cam =
+                 free_cam_steer ? ph::freecam::active_camera([this](uint32_t a) { return rt_->peek32(a); },
+                                                              ph::freecam::camera_table(s_.europe))
+                                : 0;
+             ph::freecam::set_enabled(enabled);
+-            ph::freecam::state().frame(enabled, on, cam != 0, float(s_.right_x.load()) / 1000.0f,
+-                                       float(s_.right_y.load()) / 1000.0f, cam ? rt_->peek32(cam + 0x160) : 0, message || cutscene);
++            ph::freecam::set_talk(on && message && !cutscene);
++            // (a conversation's box over the field, its size: settings.ini text_box_size; the 2D renderer scales it)
++            // (off unless PH_MSGBOX_SPRITES=1: it caught only some of a question box's pieces, Dillon 2026-12-21)
++            static const bool msg_sprites = [] { const char* e = std::getenv("PH_MSGBOX_SPRITES"); return e && *e == '1'; }();
++            ph_msg_box_pct = msg_sprites && message && !cutscene ? ntr::message_box_pct : 0;
++            const float rsx = live ? float(s_.right_x.load()) / 1000.0f : script_rx_;
++            const float rsy = live ? float(s_.right_y.load()) / 1000.0f : script_ry_;
++            ph::freecam::state().frame(enabled, on, cam != 0, rsx, rsy, cam ? rt_->peek32(cam + 0x160) : 0, message || cutscene);
++            if (!enabled || ph::freecam::state().weight() < 0.002f) ph::freecam::view_fix_off();
+         }
+         // The action prompt and the Mercay number sign's "Read" (ph_prompt.hpp, ph_mapobj.hpp): the USA release's
+         // addresses, so nothing on the Europe one. The number sign is read whatever the setting; its drawing panel
+@@ -1260,7 +1297,7 @@ public:
+                 if (debug) log_menu(objs, seq, match, f);
+             }
+             ntr::MenuYield::In yi;
+-            if (live && !boat_on && !free_cam_steer)  // (at sea the right stick is the view's, and the pointer the
++            if (live && !boat_on && !free_cam_stick)  // (at sea the right stick is the view's, and the pointer the
+                                                       // cannon's sight; the free camera's on land)
+                 yi.right_x = float(s_.right_x.load()) / 1000.0f, yi.right_y = float(s_.right_y.load()) / 1000.0f;
+             yi.pointer_up = pointer_.shown() && pointer_.summoned(), yi.looking = can, yi.bar = match.panel != nullptr;
+@@ -1315,7 +1352,11 @@ public:
+         const bool settled = !s_.choice_select.load() || (scene_quiet_ >= kSceneSettle && !scene_wait_);
+         // (at sea it is the cannon's sight: up whenever a controller is in use, the left stick - free there, the ship
+         // keeps to its route - moves it and A fires where it points; the right stick is the view's)
+-        pin.needed = pointer_on && !scene && ((!link_free && !at_block && settled) || (item && !aiming) || boat_on);
++        // (not by itself on the field's own touch screen, the game's UI mode 1: a wait there the checks above miss -
++        // the moments after a cutscene or a door - raised it and took Link's buttons until A, Dillon 2026-12-21; the
++        // game's screens, the menu and the map, have other modes and still bring it up)
++        const bool field_ui = !s_.europe && !dialogue && rt_->peek32(ph::freecam::kUiMode) == 1;  // (a conversation's choices still get it)
++        pin.needed = pointer_on && !scene && ((!link_free && !at_block && settled && !field_ui) || (item && !aiming) || boat_on);
+         pin.can_summon = pointer_on && live && !aiming && !boat_on;  // (aiming: the right stick is the item's)
+         if (menu_put_away) pin.can_summon = false;  // (the menu selector took the bar: the pointer goes)
+         if (salvage_rd.on) pin.needed = pin.can_summon = false;
+@@ -1332,7 +1373,7 @@ public:
+         if (sea_a) pin.held &= ~ntr::KeyA, pin.pressed &= ~ntr::KeyA;
+         if (live) {
+             if (!choice_.active && !shop_.active) pin.stick_x = stick_x, pin.stick_y = stick_y;
+-            if (!boat_on && !free_cam_steer)  // (the free camera's right stick is not the pointer's)
++            if (!boat_on && !free_cam_stick)  // (the free camera's right stick is not the pointer's)
+                 pin.right_x = float(s_.right_x.load()) / 1000.0f, pin.right_y = float(s_.right_y.load()) / 1000.0f;
+         }
+         pointer_.set_speed(s_.pointer_speed.load());
+@@ -2808,7 +2849,7 @@ private:
+     }
+ 
+     double display_hz_ = 0;  // 3D at the display's rate: 120, 144, 165 or 240 pictures a second (0: off, or 60)
+-    std::array<int, 2> cinema_sent_{0, 0};
++    std::array<int, 2> cinema_sent_{-1, -1};  // (-1: never sent; the cinema pass is made at the start, for the free camera's sky)
+     std::chrono::steady_clock::time_point next_sub_{};  // the next picture between frames (present_between)
+ 
+     ntr::perf::Frame perf_;  // this frame's times so far (the frame timing log)
+@@ -2858,6 +2899,8 @@ private:
+     SDL_Window* window_;  // (the window the game thread draws to)
+     SDL_AudioStream* audio_;
+     std::vector<ScriptStep> script_;
++    bool script_rstick_ = false;  // (this frame: an rstick step, and where)
++    float script_rx_ = 0, script_ry_ = 0;
+     uint64_t exit_after_;
+     uint64_t bench_start_ns_ = 0;
+     std::string test_name_;  // the developer test state loading (kTestSlot)
+@@ -2928,6 +2971,8 @@ private:
+     // The item-aware aiming (item_aim.hpp): on while an item is held ready, its marks drawn instead of the pointer.
+     ntr::ItemAim aim_;
+     ntr::ItemHold hold_;  // (the Item hold setting's Toggle)
++    bool free_cam_steer_last_ = false;  // (last frame: the free camera steered: the left trigger recentres it)
++    bool lt_down_ = false;              // (the left trigger pulled)
+     ntr::AimHud aim_hud_;
+     bool aim_active_ = false;
+     std::string aim_debug_;  // (the PH_PAD_DEBUG line last written)
+@@ -4114,6 +4159,7 @@ int main(int argc, char** argv) {
+     ntr::pad::fps = settings.fps;
+     ntr::pad::fps_corner = settings.fps_corner;
+     ph::set_hd_text_enabled(settings.hd_text || settings.subtitles);
++    ntr::message_box_pct = settings.message_box_size;  // (the message box over the field: settings.ini text_box_size)
+ 
+     // ---- window: the largest whole multiple of the DS screen that fits the desktop with room to spare ----
+     SDL_Rect usable{0, 0, 1280, 720};
+diff --git a/games/ph/frontend/src/ph_freecam.cpp b/games/ph/frontend/src/ph_freecam.cpp
+index 7441eca..b5d6bf6 100644
+--- a/games/ph/frontend/src/ph_freecam.cpp
++++ b/games/ph/frontend/src/ph_freecam.cpp
+@@ -2,12 +2,86 @@
+ #include "ph_freecam.hpp"
+ 
+ #include <cmath>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <algorithm>
+ 
+ #include "ntr/recomp.h"
++#include "ph_warp.hpp"
++
++extern "C" {
++extern int ph_view_fix_on;  // the GPU3D patch (engine/third_party/CMakeLists.txt)
++extern unsigned ph_view_fix_ver;
++extern int32_t ph_view_fix[16];
++extern int ph_dump_left;  // (PH_FREECAM_DUMP: the GPU3D patch prints the next few views it makes)
++extern int32_t ph_last_proj[16];  // the last perspective projection the GPU3D patch drew with (widened by ph_view_zoom)
++extern int32_t ph_game_proj[16];  // and the game's own
++extern float ph_view_zoom;
++extern int ph_view_dark;  // (indoors: the clear colour black)        // the free camera's field of view: the projection's x and y scaled by it
++extern int ph_view_far, ph_view_both_sides, ph_view_billboards, ph_fade_on;
++extern float ph_fade_x, ph_fade_y, ph_fade_w, ph_fade_up[3], ph_fade_rx, ph_fade_ry;
++extern unsigned ph_board_count, ph_mtx_count, ph_poly_dropped, ph_poly_peak;  // (sprites turned to the screen, of the views made, since the last log)
++extern int32_t ph_game_view[12];  // (upright cards: the game's view, and our camera's way round)
++extern float ph_up_s, ph_up_c;
++extern unsigned ph_up_count;
++extern int ph_upright;
++extern int ph_cutaway;  // (GPU3D patch: indoors the near walls cut away)
++extern float ph_up_eye[3];
++extern int ph_hide_menu_button;  // (GPU2D patch: the Menu button's picture hidden while the free camera is on)
++extern float ntr_focus_override[3];
++extern float ntr_dof_scale;  // the depth of field's strength (engine/runtime/src/gl_cinema.cpp)
++extern float ntr_sky[3];  // the sky behind the 3D (engine/runtime/src/gl_cinema.cpp)  // the depth of field's point in focus (engine/runtime/src/gl_cinema.cpp)
++}
+ 
+ namespace ph::freecam {
+ 
+ namespace {
++bool g_fade = true;  // (PH_FREECAM_FADE=0: no fade)
++constexpr float kFadeGap = 1.0f;  // (units: what fades is at least this much nearer the camera than Link's middle)
++int g_both_sides = 1;  // (outdoors: both sides of everything drawn; PH_FREECAM_BACKFACES=0 off)
++bool g_sky = true;      // (PH_FREECAM_SKY=0: the game's own background)
++bool g_indoor_high = false;  // (PH_FREECAM_INDOOR=high: indoors the older, higher camera)
++int g_tile_pad = -1;     // (PH_FREECAM_TILEPAD=N: the map drawn N tiles past the game's own; -1, the default, all of it)
++bool g_move_pos = false; // (PH_FREECAM_MOVEPOS=1: our position in the game camera; off: the game rebuilds its view from it, so the turn doubled)
++bool render_mode() {
++    static const bool r = [] {
++        const char* e = std::getenv("PH_FREECAM_MODE");
++        return !(e && std::strcmp(e, "memory") == 0);
++    }();
++    return r;
++}
++void read_env_once() {
++    static bool done = false;
++    if (done) return;
++    done = true;
++    if (const char* e = std::getenv("PH_FREECAM_FAR")) ph_view_far = std::max(1, std::atoi(e));
++    if (const char* e = std::getenv("PH_FREECAM_BACKFACES")) g_both_sides = *e != '0';
++    if (const char* e = std::getenv("PH_FREECAM_BILLBOARDS")) ph_view_billboards = *e != '0';
++    if (const char* e = std::getenv("PH_FREECAM_CUTAWAY")) ph_cutaway = *e != '0';
++    if (const char* e = std::getenv("PH_FREECAM_UPRIGHT")) ph_upright = *e == '1';  // (1: small unrotated objects stood up; off: it caught the sea and bridges, not the grass)
++    if (const char* e = std::getenv("PH_FREECAM_FADE")) g_fade = *e != '0';
++    if (const char* e = std::getenv("PH_FREECAM_SKY")) g_sky = *e != '0';
++    if (const char* e = std::getenv("PH_FREECAM_INDOOR")) g_indoor_high = std::strcmp(e, "high") == 0;
++    if (const char* e = std::getenv("PH_FREECAM_MOVEPOS")) g_move_pos = *e == '1';
++    if (const char* e = std::getenv("PH_FREECAM_TILEPAD")) g_tile_pad = std::atoi(e);
++}
++bool g_talk = false;  // (a conversation, not a cutscene: the free camera stays, framing the game's look-at point)
++uint32_t g_render_cam = 0;  // the camera the renderer's correction is for (0: none)
++// The view's side planes as the game last built them (ph_camera_planes_for_view), and what was written in their place.
++struct Planes {
++    uint32_t cam = 0;
++    int32_t game[16] = {}, placed[16] = {};
++    bool have = false;
++} g_planes;
++void set_view_fix(const int32_t c[16]) {
++    read_env_once();
++    bool same = ph_view_fix_on != 0;
++    for (int i = 0; same && i < 16; i++) same = ph_view_fix[i] == c[i];
++    if (same) return;
++    for (int i = 0; i < 16; i++) ph_view_fix[i] = c[i];
++    ph_view_fix_on = 1, ph_view_fix_ver++;
++}
+ FreeCam g_state;
+ bool g_enabled = false;
+ float g_applied = 0;  // the turn on the active camera (applied_yaw)
+@@ -15,12 +89,36 @@ float g_applied = 0;  // the turn on the active camera (applied_yaw)
+ struct Swung {
+     uint32_t cam = 0, game[3] = {}, placed[3] = {};
+ } g_swung;
++// Render mode: the game's camera keeps its view (+0x1C), but its position (+0x260) is the free camera's between the
++// camera's update and its next step, so what the game measures from it (how far things are, to draw them or not, at what
++// detail, in what order: ov015 0x0215caa4, ov000 0x0207b83c) is measured from where the picture is seen.
++Swung g_moved;
+ }  // namespace
+ 
+ FreeCam& state() { return g_state; }
+-void set_enabled(bool on) { g_enabled = on; }
++Style style() {
++    static const Style s = [] {
++        const char* e = std::getenv("PH_FREECAM_STYLE");
++        return e && std::strcmp(e, "ds") == 0 ? Style::Ds : Style::WindWaker;
++    }();
++    return s;
++}
++void set_enabled(bool on) { g_enabled = on; ph_hide_menu_button = on ? 1 : 0; }
++void set_talk(bool on) { g_talk = on; }
+ bool enabled() { return g_enabled; }
+ float applied_yaw() { return g_enabled ? g_applied : 0.0f; }
++void view_fix_off() {
++    if (ph_view_fix_on) ph_view_fix_on = 0, ph_view_fix_ver++;
++    g_render_cam = 0;
++    ph_view_zoom = 1.0f;
++    ph_view_dark = 0;
++    ntr_sky[0] = 0;
++    // (cutscenes and the game's own views with the free camera on: its depth of field as soft as ours - the game's
++    // own focus hunts there, Dillon 2026-12-21)
++    ntr_dof_scale = !g_enabled ? 1.0f : ph::warp::current_course() == 0 ? 0.0f : 0.3f;  // (at sea none: it looked odd there, Dillon 2026-12-21)
++    ntr_focus_override[2] = 0;
++    ph_fade_on = 0;
++}
+ 
+ }  // namespace ph::freecam
+ 
+@@ -31,6 +129,13 @@ float applied_yaw() { return g_enabled ? g_applied : 0.0f; }
+ extern "C" int ph_freecam_restore(NtrCpu* c) {
+     using ph::freecam::g_swung;
+     const uint32_t cam = c->r[0];
++    {
++        auto& mv = ph::freecam::g_moved;
++        bool ours = mv.cam && cam == mv.cam;
++        for (int i = 0; ours && i < 3; i++) ours = ntr_rd32(c, cam + 0x260 + 4 * i) == mv.placed[i];
++        for (int i = 0; ours && i < 3; i++) ntr_wr32(c, cam + 0x260 + 4 * i, mv.game[i]);
++        if (mv.cam == cam) mv.cam = 0;
++    }
+     if (!g_swung.cam || cam != g_swung.cam) return 0;
+     bool ours = true;  // (not when the game, or a loaded state, has moved it since)
+     for (int i = 0; i < 3; i++) ours = ours && ntr_rd32(c, cam + 0x260 + 4 * i) == g_swung.placed[i];
+@@ -41,22 +146,147 @@ extern "C" int ph_freecam_restore(NtrCpu* c) {
+ // Overlay 0 0x02087040 (AZEE): the camera's update, after it ran (args[0]: the camera).
+ extern "C" void ph_camera_update(NtrCpu* c, const uint32_t* args) {
+     using namespace ph::freecam;
+-    const FreeCam& fc = g_state;
++    FreeCam& fc = g_state;
+     const uint32_t cam = args[0];
+     if (!g_enabled || !detail::in_ram(cam)) return;
+     const Peek peek = [c](uint32_t a) { return ntr_rd32(c, a); };
+     if (cam != active_camera(peek)) return;
+-    g_applied = 0, g_swung.cam = 0;
+-    if (fc.weight() < 0.002f) return;
++    g_applied = 0, g_swung.cam = 0, g_moved.cam = 0;
++    if (fc.weight() < 0.002f) return view_fix_off();
+     // only the controllers that ran in play (a scene that hands the camera to another, a cutscene's, is left as the
+     // game frames it)
+-    if (!fc.of_play(ntr_rd32(c, cam + 0x160))) return;
++    // (in a conversation the game's own camera swoops in from overhead: ours stays, at its angle, round the game's
++    // look-at point between the speakers instead of Link; Dillon 2026-12-21)
++    if (!g_talk && !fc.of_play(ntr_rd32(c, cam + 0x160))) return view_fix_off();
+     float p[3], l[3], np[3];
+     for (int i = 0; i < 3; i++)
+         p[i] = detail::q12(ntr_rd32(c, cam + 0x260 + 4 * i)), l[i] = detail::q12(ntr_rd32(c, cam + 0x26C + 4 * i));
+     int32_t m[12];
++    const bool ww = style() == Style::WindWaker;
++    // Link's feet (gPlayerPos): the Wind Waker style turns round him, not round the game's look-at point
++    float link[3];
++    for (int i = 0; i < 3; i++) link[i] = detail::q12(ntr_rd32(c, kPlayerFeet + 4 * i));
++    {  // (not where the game's camera could not be looking at him: a scene's own place, a warp's first frames)
++        const float dx = link[0] - l[0], dz = link[2] - l[2];
++        const float dl = std::sqrt((p[0] - l[0]) * (p[0] - l[0]) + (p[1] - l[1]) * (p[1] - l[1]) + (p[2] - l[2]) * (p[2] - l[2]));
++        if (g_talk || !(dx * dx + dz * dz < dl * dl)) for (int i = 0; i < 3; i++) link[i] = l[i];
++    }
++    // indoors (the house controller, 9) and in the dungeons and boss rooms (courses 28 .. 51)
++    const int course = ph::warp::current_course();
++    const bool enclosed = ntr_rd32(c, cam + 0x160) == 9 || (course >= 28 && course <= 51);
++    // indoors and in dungeons the same camera as outdoors (Dillon 2026-12-21); PH_FREECAM_INDOOR=high: the old, higher one
++    const bool high_in = enclosed && g_indoor_high;
++    if (ww && high_in) fc.clamp_yaw(kWwYawIn);
++    if (ww && fc.weight() > 0.5f && !g_talk) {
++        const float d[3] = {p[0] - l[0], p[1] - l[1], p[2] - l[2]};
++        fc.follow(link, std::atan2(d[0], d[2]), std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]));
++    }
+     const float yaw = fc.yaw() * fc.weight();
+-    if (!orbit(p, l, yaw, fc.height() * fc.weight(), np, m)) return;
++    // (the Wind Waker style eases in from the game's own view as the orbit does: its lowering weighed in)
++    const bool ok = ww ? orbit_ww(p, l, link, yaw, fc.height(), np, m, high_in)
++                       : orbit(p, l, yaw, fc.height() * fc.weight(), np, m);
++    {  // (a line in the log every few seconds, to tune the Wind Waker style by: PH_FREECAM_LOG=0 turns it off)
++        static int tick = 0;
++        static const bool quiet = [] { const char* e = std::getenv("PH_FREECAM_LOG"); return e && *e == '0'; }();
++        if (!quiet && ++tick % 120 == 0) {
++            const float d[3] = {p[0] - l[0], p[1] - l[1], p[2] - l[2]};
++            const float n = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
++            std::fprintf(stderr,
++                         "freecam: style=%s%s ok=%d ctrl=%u w=%.2f yaw=%.0f h=%.2f | game: dist=%.2f down=%.0f look=(%.1f %.1f %.1f)"
++                         " | link=(%.1f %.1f %.1f)%s | ours: pos=(%.1f %.1f %.1f) link_on_screen=(%.2f %.2f %d) sprites=%u/%u upright=%u polys=%u dropped=%u\n",
++                         ww ? "ww" : "ds", ww && render_mode() ? "/render" : "", ok ? 1 : 0, ntr_rd32(c, cam + 0x160), fc.weight(), yaw * 57.2958f,
++                         fc.height(), n, n > 0 ? std::asin(d[1] / n) * 57.2958f : 0.0f, l[0], l[1], l[2], link[0], link[1], link[2],
++                         enclosed ? " in" : "", np[0], np[1],
++                         np[2], ntr_focus_override[0], ntr_focus_override[1], int(ntr_focus_override[2]), ph_board_count, ph_mtx_count, ph_up_count, ph_poly_peak, ph_poly_dropped);
++            ph_poly_peak = ph_poly_dropped = 0;
++            ph_board_count = ph_mtx_count = ph_up_count = 0;
++            static const bool dump = std::getenv("PH_FREECAM_DUMP") != nullptr;
++            if (dump) {
++                std::fprintf(stderr, "ph_dump game_v=");
++                for (int k = 0; k < 12; k++) std::fprintf(stderr, "%d ", int32_t(ntr_rd32(c, cam + 0x1C + 4 * k)));
++                std::fprintf(stderr, "ours_m=");
++                for (int k = 0; k < 12; k++) std::fprintf(stderr, "%d ", m[k]);
++                std::fprintf(stderr, "p=(%.2f %.2f %.2f) l=(%.2f %.2f %.2f)\n", p[0], p[1], p[2], l[0], l[1], l[2]);
++                ph_dump_left = 16;
++            }
++        }
++    }
++    if (!ok) return view_fix_off();
++    if (ww && fc.weight() < 0.999f) {  // (part way between the game's place and the new one)
++        const float w = fc.weight();
++        for (int i = 0; i < 3; i++) np[i] = p[i] + (np[i] - p[i]) * w;
++        float b[3] = {np[0] - l[0], np[1] - l[1], np[2] - l[2]};
++        const float bn = std::sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2]), bh = std::sqrt(b[0] * b[0] + b[2] * b[2]);
++        if (bn < 1e-3f || bh < 1e-3f) return;
++        const float at[3] = {l[0], l[1] + 0.1f * bn * w, l[2]};
++        if (!detail::place(at, std::atan2(b[1], bh), std::atan2(b[0], b[2]), bn, np, m)) return view_fix_off();
++    }
++    if (ww && render_mode()) {  // (the game's camera left as it is: the renderer turns every polygon to the new view)
++        int32_t v[12], fix[16];
++        for (int k = 0; k < 12; k++) v[k] = int32_t(ntr_rd32(c, cam + 0x1C + 4 * k));
++        view_fix(v, m, fix);
++        set_view_fix(fix);
++        {  // (upright cards, the GPU3D patch: the game's view, and the way our camera's back points, level)
++            for (int k = 0; k < 12; k++) ph_game_view[k] = v[k];
++            const float bx = float(m[2]), bz = float(m[8]), bl = std::sqrt(bx * bx + bz * bz);
++            if (bl > 1) ph_up_s = bx / bl, ph_up_c = bz / bl;
++            for (int k = 0; k < 3; k++) ph_up_eye[k] = float(m[3 + k]) / 4096.0f;  // (the world's up, in our view)
++        }
++        g_render_cam = cam;
++        ph_view_dark = enclosed ? 1 : 0;
++        // indoors the walls are one-sided, as the game draws them: a wall's back, toward the camera, is not drawn, so
++        // the room shows from any side as a cutaway (outdoors both sides, for the models the DS never showed round)
++        ph_view_both_sides = enclosed ? 0 : g_both_sides;
++        // outdoors, a sky behind the 3D and haze over the far scenery: where the horizon shows (our angle down, through
++        // the projection the picture is drawn with)
++        // the depth of field softer than the game's (Dillon 2026-12-21: too strong; our view nearer and wider, the
++        // scenery far behind Link in depth's terms), eased in with the weight
++        ntr_dof_scale = 1.0f - 0.7f * fc.weight();  // (0.45 still a little strong, Dillon 2026-12-21)
++        ntr_sky[0] = 0;
++        if (!enclosed && g_sky && ph_last_proj[11] < 0 && ph_last_proj[5] > 0) {
++            const float down = std::asin(std::clamp(m[5] / 4096.0f, -1.0f, 1.0f));
++            const float cot = float(ph_last_proj[5]) / float(-ph_last_proj[11]);
++            ntr_sky[1] = 0.5f - 0.5f * std::tan(down) * cot;
++            ntr_sky[2] = 0.45f;
++            ntr_sky[0] = fc.weight();
++        }
++        // the wider view: the game's projection's vertical scale (over w's) to the style's, eased in with the weight
++        if (ph_game_proj[5] > 0 && ph_game_proj[11] < 0) {
++            const float game_cot = float(ph_game_proj[5]) / float(-ph_game_proj[11]);
++            const float want = 1.0f / std::tan((high_in ? kWwFovYIn : kWwFovY) * 0.5f * 0.0174533f);
++            const float z = std::fmin(1.0f, want / game_cot);
++            ph_view_zoom = 1.0f + (z - 1.0f) * fc.weight();
++        }
++        // the depth of field on Link (his middle)
++        const float mid[3] = {link[0], link[1] + kWwLinkMid, link[2]};
++        float fx, fy, fw = 0;
++        ph_fade_on = 0;
++        if (ph_last_proj[11] != 0 && on_screen(mid, m, ph_last_proj, fx, fy, &fw)) {
++            // the fade: Link's place as the clip space has it (x right, y up, -1 .. 1) and his depth (w, Q12)
++            ph_fade_x = fx * 2 - 1, ph_fade_y = 1 - fy * 2, ph_fade_w = std::fmax(0.05f, fw - kFadeGap * float(-ph_last_proj[11]) / 4096.0f) * 4096.0f, ph_fade_on = g_fade ? 1 : 0;
++            for (int j = 0; j < 3; j++) ph_fade_up[j] = m[3 + j] / 4096.0f;  // (the world's up as the view has it)
++            // his size on the screen (half his height, clip space), from his head and feet
++            const float head[3] = {link[0], link[1] + kWwLinkHead, link[2]};
++            float hx, hy, lx, ly;
++            if (on_screen(head, m, ph_last_proj, hx, hy) && on_screen(link, m, ph_last_proj, lx, ly) && ly > hy)
++                ph_fade_ry = std::fmin(0.6f, ly - hy), ph_fade_rx = 0.4f * ph_fade_ry;
++        }
++        if (ph_last_proj[11] != 0 && on_screen(mid, m, ph_last_proj, fx, fy))
++            ntr_focus_override[0] = std::clamp(fx, 0.05f, 0.95f), ntr_focus_override[1] = std::clamp(fy, 0.05f, 0.95f),
++            ntr_focus_override[2] = 1;
++        else
++            ntr_focus_override[2] = 0;
++        g_applied = yaw;
++        if (g_move_pos) {
++            g_moved.cam = cam;
++            for (int i = 0; i < 3; i++) {
++                g_moved.game[i] = ntr_rd32(c, cam + 0x260 + 4 * i), g_moved.placed[i] = uint32_t(detail::to_q12(np[i]));
++                ntr_wr32(c, cam + 0x260 + 4 * i, g_moved.placed[i]);
++            }
++        }
++        return;
++    }
++    view_fix_off();
+     g_applied = yaw;
+     for (int k = 0; k < 12; k++) ntr_wr32(c, cam + 0x1C + 4 * k, uint32_t(m[k]));
+     g_swung.cam = cam;
+@@ -115,3 +345,79 @@ extern "C" void ph_freecam_aim(NtrCpu* c, const uint32_t* args) {
+     ntr_wr32(c, args[1], uint32_t(ph::freecam::detail::to_q12(x)));
+     ntr_wr32(c, args[1] + 8, uint32_t(ph::freecam::detail::to_q12(z)));
+ }
++
++// Overlay 0 0x02088014 (AZEE), on entry (r0: the camera), from ph_camera_test: an actor's bounding sphere is about to be
++// tested against the four side planes of the camera's view (+0x10C, 16 bytes each: the normal, Q12, then d at +0xC),
++// in the game's view space (+0x1C). With the renderer's correction on, the planes are put where the free camera's view
++// has them (its planes are the game's own, the same field of view, turned by C into the game's view space) and moved
++// out by a margin, so what the free camera sees is drawn and the edges do not pop. The game's own planes come back
++// whenever it builds them again (each camera update), and are kept to start from.
++namespace ph::freecam {
++void camera_test_planes(NtrCpu* c) {
++    const uint32_t cam = c->r[0];
++    if (!ph_view_fix_on || !g_render_cam || cam != g_render_cam) return;
++    int32_t now[16];
++    for (int i = 0; i < 16; i++) now[i] = int32_t(ntr_rd32(c, cam + 0x10C + 4 * i));
++    bool ours = g_planes.have && g_planes.cam == cam;
++    for (int i = 0; ours && i < 16; i++) ours = now[i] == g_planes.placed[i];
++    if (!ours) {  // (the game built them again, or another camera: these are its own)
++        for (int i = 0; i < 16; i++) g_planes.game[i] = now[i];
++        g_planes.cam = cam, g_planes.have = true;
++    }
++    constexpr int64_t kMargin = 3 * 4096;  // (3 units out)
++    int32_t out[16];
++    for (int k = 0; k < 4; k++) {
++        // the game's plane, widened to the free camera's field of view (its view-space normal's z, along the view, scaled
++        // by the tangents' ratio) and made a unit again
++        int32_t n[4];
++        {
++            const float f = ph_view_zoom > 0.05f && ph_view_zoom < 1.0f ? 1.0f / ph_view_zoom : 1.0f;
++            const float g[3] = {float(g_planes.game[4 * k]), float(g_planes.game[4 * k + 1]), float(g_planes.game[4 * k + 2]) * f};
++            const float len = std::sqrt(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]) / 4096.0f;
++            if (len < 1e-3f) return;
++            for (int j = 0; j < 3; j++) n[j] = int32_t(std::lround(g[j] / len));
++            n[3] = int32_t(std::lround(float(g_planes.game[4 * k + 3]) * 4096.0f /
++                                       std::sqrt(float(g_planes.game[4 * k]) * g_planes.game[4 * k] +
++                                                 float(g_planes.game[4 * k + 1]) * g_planes.game[4 * k + 1] +
++                                                 float(g_planes.game[4 * k + 2]) * g_planes.game[4 * k + 2] + 1.0f) / len));
++        }
++        for (int i = 0; i < 3; i++) {
++            int64_t a = 0;
++            for (int j = 0; j < 3; j++) a += int64_t(ph_view_fix[4 * i + j]) * n[j];
++            out[4 * k + i] = int32_t(a >> 12);
++        }
++        int64_t t = 0;
++        for (int j = 0; j < 3; j++) t += int64_t(ph_view_fix[12 + j]) * n[j];
++        out[4 * k + 3] = int32_t(int64_t(n[3]) - (t >> 12) - kMargin);
++    }
++    bool same = true;
++    for (int i = 0; i < 16; i++) same = same && out[i] == now[i];
++    if (same) return;
++    for (int i = 0; i < 16; i++) ntr_wr32(c, cam + 0x10C + 4 * i, uint32_t(out[i])), g_planes.placed[i] = out[i];
++}
++}  // namespace ph::freecam
++
++// Overlay 0 0x0208A404 (AZEE), after it ran (args[0]: the camera): the camera's step works out which of the map's tiles
++// are under the DS screen (its four corners put on the ground, x and z from cam + 800 to cam + 803, a byte each), and
++// only those are drawn, with their trees, grass and rocks (MapBase::vfunc_28, ov005 0x02111BF0). With the free camera
++// on the field the whole map is drawn instead (or PH_FREECAM_TILEPAD tiles more each way): the picture is not the DS's.
++// The map's size: MapManager (*(*0x027E0E60 + 4)) + 40 and + 42.
++extern "C" void ph_freecam_tiles(NtrCpu* c, const uint32_t* args) {
++    using namespace ph::freecam;
++    const uint32_t cam = args[0];
++    if (!g_enabled || !g_render_cam || cam != g_render_cam || !detail::in_ram(cam)) return;
++    if (g_tile_pad == 0) return;
++    const uint32_t mm_ptr = ntr_rd32(c, 0x027E0E60u);
++    if (!detail::in_ram(mm_ptr)) return;
++    const uint32_t mm = ntr_rd32(c, mm_ptr + 4);
++    if (!detail::in_ram(mm)) return;
++    const int w = int(ntr_rd16(c, mm + 40)), h = int(ntr_rd16(c, mm + 42));
++    if (w <= 0 || h <= 0 || w > 256 || h > 256) return;
++    int x0 = int(ntr_rd8(c, cam + 800)), z0 = int(ntr_rd8(c, cam + 801)), x1 = int(ntr_rd8(c, cam + 802)),
++        z1 = int(ntr_rd8(c, cam + 803));
++    if (g_tile_pad < 0) x0 = 0, z0 = 0, x1 = w - 1, z1 = h - 1;
++    else x0 -= g_tile_pad, z0 -= g_tile_pad, x1 += g_tile_pad, z1 += g_tile_pad;
++    x0 = std::clamp(x0, 0, w - 1), x1 = std::clamp(x1, 0, w - 1), z0 = std::clamp(z0, 0, h - 1), z1 = std::clamp(z1, 0, h - 1);
++    ntr_wr8(c, cam + 800, uint32_t(x0)), ntr_wr8(c, cam + 801, uint32_t(z0));
++    ntr_wr8(c, cam + 802, uint32_t(x1)), ntr_wr8(c, cam + 803, uint32_t(z1));
++}
+diff --git a/games/ph/frontend/src/ph_freecam.hpp b/games/ph/frontend/src/ph_freecam.hpp
+index 88dbcde..a397274 100644
+--- a/games/ph/frontend/src/ph_freecam.hpp
++++ b/games/ph/frontend/src/ph_freecam.hpp
+@@ -24,6 +24,12 @@
+ // from 0x02056BA0 (68 places) and never from 0x02056BE4, which on USA is 0x44 past the table's end. So USA uses
+ // 0x02056BA0. The free camera stays off on Europe until it is played there (its hook is in azee/hooks.txt only).
+ //
++// The Wind Waker style (Style::WindWaker, the default in this fork; PH_FREECAM_STYLE=ds for the orbit above): a low
++// camera behind Link, about 22 degrees down (15 .. 40 with the right stick's up / down) at about 60% of the game's distance,
++// with Link a little below the picture's middle, and easing round behind him as he walks (orbit_ww, FreeCam::follow). The
++// right stick still turns it; after a second at rest the follow takes over again. All of its numbers are guesses to
++// tune by playing (kWw*).
++//
+ // Pure here: the game's memory through `peek` (tests/test_freecam.cpp); the hook and its state are in ph_freecam.cpp.
+ #pragma once
+ 
+@@ -31,11 +37,14 @@
+ #include <cstdint>
+ #include <functional>
+ 
++struct NtrCpu;
++
+ namespace ph::freecam {
+ 
+ using Peek = std::function<uint32_t(uint32_t)>;
+ 
+ constexpr uint32_t kCameraManager = 0x027E0F64;  // -> +4 the field's camera, +8 the other one
++constexpr uint32_t kPlayerFeet = 0x027E0F94;     // gPlayerPos (DTCM): Link's feet, x, y, z (Q12)
+ constexpr uint32_t kUiMode = 0x027E077C;         // the touch screen's mode: 1 in play
+ // Per touch-screen mode, a byte; bit 0: the camera at +8 (decomp `data_02056be4`, byte[64], main RAM, so it moves).
+ constexpr uint32_t kCameraTableUsa = 0x02056BA0;     // AZEE
+@@ -54,6 +63,55 @@ uint32_t active_camera(const Peek& peek, uint32_t table = kCameraTable);
+ // it at +0x1C). False when it is not a camera looking down at the field (then nothing is changed).
+ bool orbit(const float p[3], const float l[3], float yaw, float h, float out_p[3], int32_t out_m[12]);
+ 
++// The camera's look (ph_freecam.cpp reads PH_FREECAM_STYLE once: "ds" the orbit, else Wind Waker).
++enum class Style { Ds, WindWaker };
++
++// The Wind Waker style's shape: the angle down (degrees) at the stick's middle, lowest and highest; the distance (times
++// the game's, kWwDistMin units at least); how far above Link it looks (times its own distance: Link in the lower half);
++// and its field of view (degrees, top to bottom). The game's own view is a long lens (about 10 degrees, PH's camera far
++// off and nearly flat): the free camera widens it to kWwFovY and comes close, as Wind Waker's does, so the horizon shows
++// over Link (the renderer's projection scaled by ph_view_zoom, and the game's culling planes widened with it).
++constexpr float kWwPitch = 12.0f, kWwPitchLow = 6.0f, kWwPitchHigh = 26.0f;
++// (lowest, it pushes in close to Link as Wind Waker's does, Dillon 2026-12-21: about 4.6 units, Link under half the picture; a little higher, 2026-12-21)
++constexpr float kWwDist = 0.34f, kWwDistLow = 0.14f, kWwDistHigh = 0.5f, kWwDistMin = 6.0f, kWwDistMinLow = 4.6f;
++constexpr float kWwLift = 0.115f;
++constexpr float kWwFovY = 30.0f;
++// Indoors and in dungeons (rooms built for the DS's view: no ceilings, nothing past the walls) it stays high and turns
++// all the way round (black past the walls; walls nearer than Link one-sided or faded).
++constexpr float kWwPitchIn = 38.0f, kWwPitchInLow = 30.0f, kWwPitchInHigh = 50.0f, kWwDistIn = 0.55f, kWwYawIn = 3.2f;  // (turns: all the way round, Dillon 2026-12-20)
++constexpr float kWwFovYIn = 24.0f, kWwDistMinIn = 8.0f;  // (a narrower view there, showing less past the rooms)
++constexpr float kWwLinkMid = 0.6f, kWwLinkHead = 1.3f;  // (Link's middle above his feet, units: where the depth of field and the fade aim)
++// The follow: frames of a still right stick before it starts, the most it turns a frame (radians), and the walk (times
++// the game's distance a frame) it turns that fast at. Walking toward the camera (more than this off Link's back,
++// radians) it does not swing round.
++constexpr int kWwFollowWait = 30;
++constexpr float kWwFollowRate = 0.05f, kWwFollowSpeed = 0.01f, kWwFollowCone = 2.1f;
++
++// The Wind Waker style's camera, the game's (`p` looking at `l`) turned by `yaw` round `target` (Link's feet) and lowered
++// or raised by `h` (-1 .. 1). Fills the position and matrix as orbit does; false when the game's is not a camera looking
++// down. (The game's look-at point is not Link: it stops at a room's edges and leads him as he walks.)
++bool orbit_ww(const float p[3], const float l[3], const float target[3], float yaw, float h, float out_p[3],
++              int32_t out_m[12], bool enclosed = false);
++inline bool orbit_ww(const float p[3], const float l[3], float yaw, float h, float out_p[3], int32_t out_m[12]) {
++    return orbit_ww(p, l, l, yaw, h, out_p, out_m);
++}
++// Its distance from Link for the game's distance `n` and the stick's `h`.
++inline float ww_dist(float n, float h, bool enclosed = false) {
++    h = h < -1 ? -1 : h > 1 ? 1 : h;
++    const float k = enclosed ? kWwDistIn
++                    : h < 0  ? kWwDist + h * (kWwDist - kWwDistLow)
++                             : kWwDist + h * (kWwDistHigh - kWwDist);
++    const float least = enclosed ? kWwDistMinIn : h < 0 ? kWwDistMin + h * (kWwDistMin - kWwDistMinLow) : kWwDistMin;
++    return std::fmax(least, n * k);
++}
++
++// The angle (radians, -pi .. pi) wrapped.
++inline float wrap_pi(float a) {
++    while (a > 3.14159265f) a -= 6.2831853f;
++    while (a < -3.14159265f) a += 6.2831853f;
++    return a;
++}
++
+ // A turn of the camera (radians) as the game's angles have it (0x10000 a turn).
+ inline int game_angle(float yaw) { return int(std::lround(yaw * (65536.0f / 6.2831853f))) & 0xFFFF; }
+ 
+@@ -81,8 +139,15 @@ public:
+     // more than one and changes between them while Link is busy, a throw say: each one noted since the last `scene`
+     // (a cutscene or a conversation) is play's, and so is the one for an item held ready.
+     void frame(bool enabled, bool live, bool steer, float stick_x, float stick_y, uint32_t ctrl, bool scene = false);
++    // The Wind Waker style's follow, once a camera update (the hook): `l` the game's look-at point (it goes with
++    // Link), `psi0` the game's own camera's way round (radians, atan2 of its back's x, z), `n` its distance.
++    void follow(const float l[3], float psi0, float n);
++    // L (Wind Waker's): round behind Link, the way he faces (he last walked), over the next few camera updates.
++    void recenter() { recenter_ = kRecenterSteps; }
+     float weight() const { return w_; }
+     float yaw() const { return yaw_; }
++    // (indoors: the turn kept within `lim` radians either way, so the stick does not wind it up past what shows)
++    void clamp_yaw(float lim) { yaw_ = std::fmax(-lim, std::fmin(lim, yaw_)); }
+     float height() const { return h_; }
+     // Is `ctrl` one of play's controllers? (Any is until one was noted.)
+     bool of_play(uint32_t ctrl) const {
+@@ -96,6 +161,13 @@ private:
+     float yaw_ = 0, h_ = 0, w_ = 0;
+     bool have_ctrl_ = false, scene_ = false;
+     uint32_t ctrl_ = 0, seen_ = 0;  // the last one noted, and every one (a bit each)
++    int still_ = 0;                 // frames the right stick has been at rest
++    bool have_l_ = false;
++    float last_l_[2] = {};          // the look-at point's x, z at the last follow
++    static constexpr int kRecenterSteps = 14;
++    int recenter_ = 0;              // camera updates left of an L recentre
++    bool have_heading_ = false;
++    float heading_ = 0;             // the way Link last walked (radians, atan2 of x, z)
+ };
+ 
+ namespace detail {
+@@ -114,6 +186,67 @@ inline uint32_t active_camera(const Peek& peek, uint32_t table) {
+     return detail::in_ram(cam) ? cam : 0;
+ }
+ 
++namespace detail {
++// A camera at `l` + back * `nn` (back: `th` up, `psi` round), with its matrix (orbit's form).
++inline bool place(const float l[3], float th, float psi, float nn, float out_p[3], int32_t out_m[12]) {
++    const float b[3] = {std::cos(th) * std::sin(psi), std::sin(th), std::cos(th) * std::cos(psi)};  // back
++    float r[3] = {b[2], 0, -b[0]};                                                                 // right = up x back
++    const float rl = std::sqrt(r[0] * r[0] + r[2] * r[2]);
++    if (rl < 1e-4f) return false;
++    r[0] /= rl, r[2] /= rl;
++    const float u[3] = {b[1] * r[2] - b[2] * r[1], b[2] * r[0] - b[0] * r[2], b[0] * r[1] - b[1] * r[0]};  // up
++    for (int i = 0; i < 3; i++) out_p[i] = l[i] + b[i] * nn;
++    const float* ax[3] = {r, u, b};
++    for (int i = 0; i < 3; i++)
++        for (int j = 0; j < 3; j++) out_m[3 * i + j] = to_q12(ax[j][i]);
++    for (int j = 0; j < 3; j++)
++        out_m[9 + j] = to_q12(-(ax[j][0] * out_p[0] + ax[j][1] * out_p[1] + ax[j][2] * out_p[2]));
++    return true;
++}
++}  // namespace detail
++
++inline bool orbit_ww(const float p[3], const float l[3], const float target[3], float yaw, float h, float out_p[3],
++                     int32_t out_m[12], bool enclosed) {
++    float d[3];
++    for (int i = 0; i < 3; i++) d[i] = p[i] - l[i];
++    const float n = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
++    if (n < 0.5f || d[1] <= 0.05f * n) return false;  // (not a camera looking down at the field)
++    constexpr float kDeg = 0.0174533f;
++    h = h < -1 ? -1 : h > 1 ? 1 : h;
++    const float lo = enclosed ? kWwPitchInLow : kWwPitchLow, mid = enclosed ? kWwPitchIn : kWwPitch,
++                hi = enclosed ? kWwPitchInHigh : kWwPitchHigh;
++    const float th = (h < 0 ? mid + h * (mid - lo) : mid + h * (hi - mid)) * kDeg;
++    const float dist = ww_dist(n, h, enclosed);
++    if (enclosed) yaw = std::fmax(-kWwYawIn, std::fmin(kWwYawIn, yaw));
++    const float at[3] = {target[0], target[1] + std::fmax(kWwLift * dist, kWwLinkMid), target[2]};  // (close in: his middle)
++    return detail::place(at, th, std::atan2(d[0], d[2]) + yaw, dist, out_p, out_m);
++}
++
++inline void FreeCam::follow(const float l[3], float psi0, float n) {
++    const float dx = l[0] - last_l_[0], dz = l[2] - last_l_[1];
++    const bool had = have_l_;
++    last_l_[0] = l[0], last_l_[1] = l[2], have_l_ = true;
++    const float v = std::sqrt(dx * dx + dz * dz);
++    if (had && n > 0 && v >= 1e-4f * n && v <= 0.5f * n) heading_ = std::atan2(dx, dz), have_heading_ = true;
++    if (recenter_ > 0) {  // (L: eased round to behind him, the shorter way)
++        recenter_--;
++        if (have_heading_) {
++            const float off = wrap_pi(heading_ + 3.14159265f - (psi0 + yaw_));
++            yaw_ = wrap_pi(yaw_ + off * (recenter_ == 0 ? 1.0f : 0.3f));
++        }
++        h_ *= 0.85f;  // (and level, the stick's middle)
++        still_ = 0;   // (no follow straight after)
++        return;
++    }
++    if (!had || still_ < kWwFollowWait || n <= 0) return;
++    if (v < 1e-4f * n || v > 0.5f * n) return;  // (standing, or a jump to another place)
++    // behind Link: the camera's back the way he walks, turned round
++    const float off = wrap_pi(std::atan2(dx, dz) + 3.14159265f - (psi0 + yaw_));
++    if (std::fabs(off) > kWwFollowCone) return;  // (walking toward the camera)
++    const float most = kWwFollowRate * std::fmin(1.0f, v / (kWwFollowSpeed * n));
++    yaw_ = wrap_pi(yaw_ + std::fmax(-most, std::fmin(most, off * 0.08f)));
++}
++
+ inline bool orbit(const float p_in[3], const float l[3], float yaw, float h, float out_p[3], int32_t out_m[12]) {
+     float d[3];
+     for (int i = 0; i < 3; i++) d[i] = p_in[i] - l[i];
+@@ -154,6 +287,7 @@ inline void FreeCam::frame(bool enabled, bool live, bool steer, float stick_x, f
+         ctrl_ = ctrl, have_ctrl_ = true;
+         if (ctrl < 32) seen_ |= 1u << ctrl;
+         stick_dead_zone(stick_x, stick_y);
++        still_ = (stick_x != 0 || stick_y != 0) ? 0 : still_ + 1;
+         yaw_ -= stick_x * 0.045f;
+         if (yaw_ > 3.14159265f) yaw_ -= 6.2831853f;
+         else if (yaw_ < -3.14159265f) yaw_ += 6.2831853f;
+@@ -164,10 +298,55 @@ inline void FreeCam::frame(bool enabled, bool live, bool steer, float stick_x, f
+     w_ += (want - w_) * 0.18f;
+ }
+ 
++// The view correction for the renderer (the Wind Waker style's "render" mode, the default; PH_FREECAM_MODE=memory moves
++// the game's camera in its memory as the DS style does): C = V^-1 x V', from the game's view `v` and the free camera's
++// `vp` (both 4x3, Q12, as the camera keeps them at +0x1C), as a 4x4 Q12 matrix for melonDS (row-major, v x M).
++inline void view_fix(const int32_t v[12], const int32_t vp[12], int32_t out[16]) {
++    double a[4][4] = {}, b[4][4] = {}, inv[4][4] = {};
++    for (int i = 0; i < 4; i++)
++        for (int j = 0; j < 3; j++) a[i][j] = v[3 * i + j] / 4096.0, b[i][j] = vp[3 * i + j] / 4096.0;
++    a[3][3] = b[3][3] = 1;
++    for (int i = 0; i < 3; i++)
++        for (int j = 0; j < 3; j++) inv[i][j] = a[j][i];  // (the rotation's transpose)
++    for (int j = 0; j < 3; j++) inv[3][j] = -(a[3][0] * inv[0][j] + a[3][1] * inv[1][j] + a[3][2] * inv[2][j]);
++    inv[3][3] = 1;
++    for (int i = 0; i < 4; i++)
++        for (int j = 0; j < 4; j++) {
++            double c = 0;
++            for (int k = 0; k < 4; k++) c += inv[i][k] * b[k][j];
++            out[4 * i + j] = int32_t(std::lround(c * 4096.0));
++        }
++}
++
++// Where `w` (a point of the world) shows in the picture (x, y in 0-1, y down) through the 4x3 view `vp` (Q12) and the
++// 4x4 projection `proj` (Q12, melonDS's order). False behind the camera or with no projection.
++inline bool on_screen(const float w[3], const int32_t vp[12], const int32_t proj[16], float& x, float& y,
++                      float* depth = nullptr) {
++    float e[4];
++    for (int j = 0; j < 3; j++)
++        e[j] = (w[0] * vp[j] + w[1] * vp[3 + j] + w[2] * vp[6 + j]) / 4096.0f + vp[9 + j] / 4096.0f;
++    e[3] = 1;
++    float c[4];
++    for (int j = 0; j < 4; j++)
++        c[j] = (e[0] * proj[j] + e[1] * proj[4 + j] + e[2] * proj[8 + j] + e[3] * proj[12 + j]) / 4096.0f;
++    if (c[3] <= 1e-3f) return false;
++    if (depth) *depth = c[3];
++    x = 0.5f + 0.5f * c[0] / c[3], y = 0.5f - 0.5f * c[1] / c[3];
++    return x > -0.5f && x < 1.5f && y > -0.5f && y < 1.5f;
++}
++
+ // The one the hook applies (game thread).
+ FreeCam& state();
++// The camera's side planes turned to the free camera's view before an actor's visibility test (ph_hooks.cpp
++// ph_camera_test, overlay 0 0x02088014): what the free camera sees is drawn.
++void camera_test_planes(::NtrCpu* c);
++// The renderer's correction off (main.cpp, whenever the free camera is not on the field).
++void view_fix_off();
++Style style();
+ // The setting, for the hook (game thread; main.cpp, each frame).
+ void set_enabled(bool on);
++// A conversation (not a cutscene): the free camera stays on, round the game's look-at point.
++void set_talk(bool on);
+ bool enabled();
+ // The turn the game's view has now (radians; 0: the game's own view): what the hook last put on the active camera.
+ float applied_yaw();
+diff --git a/games/ph/frontend/src/ph_hooks.cpp b/games/ph/frontend/src/ph_hooks.cpp
+index 71de9e4..0b8e7fb 100644
+--- a/games/ph/frontend/src/ph_hooks.cpp
++++ b/games/ph/frontend/src/ph_hooks.cpp
+@@ -2,6 +2,7 @@
+ #include "ph_hooks.hpp"
+ #include "game.hpp"
+ #include "ph_dialogue.hpp"
++#include "ph_freecam.hpp"
+ #include "ph_pad_hooks.hpp"
+ #include "ph_text.hpp"
+ 
+@@ -9,6 +10,7 @@ extern "C" int ph_find_exit(NtrCpu* c);  // ph_temple.cpp
+ extern "C" void ph_camera_update(NtrCpu* c, const uint32_t* args);  // ph_freecam.cpp
+ extern "C" int ph_freecam_restore(NtrCpu* c);  // ph_freecam.cpp
+ extern "C" void ph_freecam_aim(NtrCpu* c, const uint32_t* args);  // ph_freecam.cpp
++extern "C" void ph_freecam_tiles(NtrCpu* c, const uint32_t* args);  // ph_freecam.cpp
+ extern "C" int ph_freecam_touch_angle(NtrCpu* c);  // ph_freecam.cpp
+ extern "C" int ph_freecam_point_angle(NtrCpu* c);  // ph_freecam.cpp
+ extern "C" int ph_freecam_angle_0_0(NtrCpu* c);  // ph_freecam.cpp
+@@ -68,6 +70,7 @@ extern "C" void ph_camera_planes(NtrCpu* c) {
+ extern "C" void ph_camera_test(NtrCpu* c) {
+     const uint32_t field = c->r[0] + 8u;
+     if (wide_aspect(ntr_rd32(c, field))) ntr_wr32(c, field, 0x1555u);
++    ph::freecam::camera_test_planes(c);  // (the free camera's view: its planes, ph_freecam.cpp)
+ }
+ 
+ // ITCM 0x01FFA48C: OS_IrqHandler.
+@@ -103,6 +106,7 @@ void* find_hook(const char* name) {
+         {"ph_camera_update", reinterpret_cast<void*>(&ph_camera_update)},
+         {"ph_freecam_restore", reinterpret_cast<void*>(&ph_freecam_restore)},
+         {"ph_freecam_aim", reinterpret_cast<void*>(&ph_freecam_aim)},
++        {"ph_freecam_tiles", reinterpret_cast<void*>(&ph_freecam_tiles)},
+         {"ph_freecam_touch_angle", reinterpret_cast<void*>(&ph_freecam_touch_angle)},
+         {"ph_freecam_point_angle", reinterpret_cast<void*>(&ph_freecam_point_angle)},
+         {"ph_freecam_angle_0_0", reinterpret_cast<void*>(&ph_freecam_angle_0_0)},
+diff --git a/games/ph/tests/test_freecam.cpp b/games/ph/tests/test_freecam.cpp
+index 3970452..4e84580 100644
+--- a/games/ph/tests/test_freecam.cpp
++++ b/games/ph/tests/test_freecam.cpp
+@@ -153,7 +153,112 @@ static void test_controllers() {
+     CHECK(fc.of_play(0) && fc.of_play(kItemCtrl) && !fc.of_play(40));
+ }
+ 
++// The Wind Waker style: low, closer, behind; and the follow round behind Link as he walks.
++static void test_orbit_ww() {
++    const float p[3] = {0, 10, 10}, l[3] = {0, 0, 0};  // the game's: 45 degrees down, 14.1 away, looking north (-z)
++    const float n = std::sqrt(200.0f);
++    float np[3], r[3], u[3], b[3], t[3];
++    int32_t m[12];
++    CHECK(orbit_ww(p, l, 0, 0, np, m));
++    axes(m, r, u, b, t);
++    const float dist = ww_dist(n, 0), at_y = std::fmax(kWwLift * dist, kWwLinkMid), dy = np[1] - at_y, dz = np[2];
++    CHECK(near(np[0], 0) && dz > 0);                                     // behind, the same way round
++    CHECK(near(std::atan2(dy, dz), kWwPitch * 0.0174533f));             // the style's angle down
++    CHECK(near(std::sqrt(dy * dy + dz * dz), dist, 0.02f));             // close
++    CHECK(near(b[1], std::sin(kWwPitch * 0.0174533f)) && near(u[1], std::cos(kWwPitch * 0.0174533f)));
++    // lowest and highest
++    CHECK(orbit_ww(p, l, 0, -1, np, m));
++    CHECK(near(std::atan2(np[1] - std::fmax(kWwLift * ww_dist(n, -1), kWwLinkMid), np[2]), kWwPitchLow * 0.0174533f));
++    CHECK(orbit_ww(p, l, 0, 1, np, m));
++    CHECK(near(std::atan2(np[1] - std::fmax(kWwLift * ww_dist(n, 1), kWwLinkMid), np[2]), kWwPitchHigh * 0.0174533f));
++    // a quarter turn: to the east (+x)
++    CHECK(orbit_ww(p, l, 1.5707963f, 0, np, m));
++    CHECK(np[0] > 0 && near(np[2], 0));
++    // not a camera looking down: nothing
++    const float flat[3] = {0, 0, 10};
++    CHECK(!orbit_ww(flat, l, 0, 0, np, m));
++    // round Link, not the game's look-at point
++    const float link[3] = {3, 0, -2};
++    CHECK(orbit_ww(p, l, link, 0, 0, np, m));
++    CHECK(near(np[0], 3) && near(np[2], -2 + std::cos(kWwPitch * 0.0174533f) * dist, 0.02f));
++}
++
++static void test_follow() {
++    FreeCam fc;
++    const float n = 14.0f, psi0 = 0;  // the game's camera south of Link (+z), looking north
++    for (int i = 0; i < kWwFollowWait + 1; i++) fc.frame(true, true, true, 0, 0, 1);
++    float l[3] = {0, 0, 0};
++    fc.follow(l, psi0, n);
++    // walking east (+x): the camera swings toward the west (behind him), a negative turn
++    for (int i = 0; i < 200; i++) {
++        l[0] += 0.2f;
++        fc.follow(l, psi0, n);
++    }
++    CHECK(fc.yaw() < -1.4f && fc.yaw() > -1.75f);
++    // walking straight back toward the camera (west): it does not swing round
++    const float before = fc.yaw();
++    for (int i = 0; i < 50; i++) {
++        l[0] -= 0.2f;
++        fc.follow(l, psi0, n);
++    }
++    CHECK(near(fc.yaw(), before));
++    // the right stick moved: no follow for a while
++    fc.frame(true, true, true, 0.9f, 0, 1);
++    const float held = fc.yaw();
++    for (int i = 0; i < 10; i++) {
++        l[2] -= 0.2f;
++        fc.follow(l, psi0, n);
++    }
++    CHECK(near(fc.yaw(), held));
++    // a jump to another place: no turn
++    FreeCam g;
++    for (int i = 0; i < kWwFollowWait + 1; i++) g.frame(true, true, true, 0, 0, 1);
++    float a[3] = {0, 0, 0};
++    g.follow(a, psi0, n);
++    a[0] = 100;
++    g.follow(a, psi0, n);
++    CHECK(near(g.yaw(), 0));
++}
++
++// The renderer's correction: a point through the game's view and then C lands where the free camera's view puts it.
++static void test_view_fix() {
++    const float p[3] = {0, 10, 10}, l[3] = {0, 0, 0};
++    float gp[3], np[3];
++    int32_t v[12], vp[12], c[16];
++    CHECK(orbit(p, l, 0, 0, gp, v));          // the game's own view
++    CHECK(orbit_ww(p, l, 0.7f, -0.3f, np, vp));  // the free camera's
++    view_fix(v, v, c);
++    for (int i = 0; i < 16; i++) CHECK(std::abs(c[i] - ((i % 5) == 0 ? 0x1000 : 0)) <= (i >= 12 ? 16 : 2));  // (the same view: none; the Q12 rotation is not quite orthonormal)
++    view_fix(v, vp, c);
++    const float w[3] = {3, 1, -2};
++    float a[4], b[3], r[3];
++    for (int j = 0; j < 3; j++) a[j] = w[0] * v[j] / 4096.0f + w[1] * v[3 + j] / 4096.0f + w[2] * v[6 + j] / 4096.0f + v[9 + j] / 4096.0f;
++    a[3] = 1;
++    for (int j = 0; j < 3; j++) b[j] = (a[0] * c[j] + a[1] * c[4 + j] + a[2] * c[8 + j] + a[3] * c[12 + j]) / 4096.0f;
++    for (int j = 0; j < 3; j++) r[j] = w[0] * vp[j] / 4096.0f + w[1] * vp[3 + j] / 4096.0f + w[2] * vp[6 + j] / 4096.0f + vp[9 + j] / 4096.0f;
++    for (int j = 0; j < 3; j++) CHECK(near(b[j], r[j], 0.02f));
++    CHECK(std::abs(c[15] - 0x1000) <= 1 && c[3] == 0 && c[7] == 0 && c[11] == 0);
++}
++
++// L: round behind Link, the way he last walked.
++static void test_recenter() {
++    FreeCam fc;
++    fc.frame(true, true, true, 0, 0, 1);
++    float l[3] = {0, 0, 0};
++    const float psi0 = 0, n = 20;  // the game's camera south of Link (+z), looking north
++    fc.follow(l, psi0, n);
++    l[0] = 0.5f;  // walking east (+x): behind him is the west, psi = -pi/2
++    fc.follow(l, psi0, n);
++    fc.recenter();
++    for (int i = 0; i < 20; i++) fc.follow(l, psi0, n);
++    CHECK(near(wrap_pi(psi0 + fc.yaw()), -1.5707963f, 0.01f));
++}
++
+ int main() {
++    test_recenter();
++    test_view_fix();
++    test_orbit_ww();
++    test_follow();
+     test_active_camera();
+     test_orbit();
+     test_frame();
