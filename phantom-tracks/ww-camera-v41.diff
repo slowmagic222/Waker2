@@ -1,5 +1,5 @@
 diff --git a/engine/frontend/src/gl_present.cpp b/engine/frontend/src/gl_present.cpp
-index e731915..068263e 100644
+index e731915..b0bdcaa 100644
 --- a/engine/frontend/src/gl_present.cpp
 +++ b/engine/frontend/src/gl_present.cpp
 @@ -557,11 +557,29 @@ const GlPresenter::HdAtlasGlyph* GlPresenter::get_hd_glyph(uint16_t codepoint) {
@@ -18,7 +18,7 @@ index e731915..068263e 100644
 +        float mb[8];
 +        std::memcpy(mb, ph_msg_box, sizeof mb);
 +        const float ks = mb[7];
-+        if (mb[0] > 0.5f && ks > 0.05f && ks < 0.999f)
++        if (mb[0] > 0.5f && ks > 0.05f && ks < 0.999f && !clip)  // (not a box cut out from the other screen: placed apart)
 +            for (HdGlyph& g : hd_scratch_) {
 +                // (the same rows as the sprites scaled, 90 to 196 - a question's choices are boxes of their own)
 +                if (!(g.ds_y >= 88.0f && g.ds_y + g.cell_h <= 198.0f)) continue;
