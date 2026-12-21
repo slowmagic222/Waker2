@@ -1,3 +1,5 @@
+# v51 = v50 + cutaway: small polys (edges <2u) skipped only if a corner is within 3u of Link (was: any small poly, and any poly with a corner within 2u). Dillon video IMG_0210 (sand dungeon, wwcam17): wall made of small column pieces stayed, filling the view. Check tmpl2 / dng fire at 8 yaws: near walls fully cut, Link not cut. wwcam19 = v51 sha ed07af90...
+
 # v50 = v49 + hybrid: wall slide-in outdoors only (enclosed: cutaway), fade back on everywhere (trees fade), kWwWallLeast 3.4. wwcam18 AppImage = v50. Check: tree between camera and Link fades; house wall slides in, not closer than ~3.4u; indoors no slide-in.
 
 # wwcam16 was a STALE binary (v42 code; the suite build does not rebuild runtime-ph). wwcam17 = v49, built in runtime-ph/runtime-st directly, nm shows set_away + 4-arg wall_clear. sha256 97fa68c0... Test v49 first, then copy wwcam17.
