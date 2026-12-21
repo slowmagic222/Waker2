@@ -1,3 +1,5 @@
+# v47 = v46 + pointer: with free cam on, no right-stick summon in field/talk/cutscene; auto-up on game screens only after 45 frames there. wwcam16 AppImage is now v47.
+
 # v46 = v45 + sweep mask 0x41 at call_sp+8, hits in the first 0.6 units or under feet+0.8 skipped, least 2.6 units from the aim point. wwcam16 AppImage is now v46.
 
 # v45 = v44 + view correction forced off away from the field (Dillon: at sea the ship shook when the camera turned; guess: the last land correction stayed on). wwcam16 AppImage is now v45, sha256 4a46bb83... If a sea checkpoint exists, check the ship holds steady while the view turns.
