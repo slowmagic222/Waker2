@@ -1336,10 +1336,10 @@ index 4936d59..17ff531 100644
              shared.touch_y = ty;
          }
 diff --git a/games/ph/frontend/src/ph_freecam.cpp b/games/ph/frontend/src/ph_freecam.cpp
-index 7441eca..8bc7ded 100644
+index 7441eca..ba23f77 100644
 --- a/games/ph/frontend/src/ph_freecam.cpp
 +++ b/games/ph/frontend/src/ph_freecam.cpp
-@@ -1,13 +1,186 @@
+@@ -1,13 +1,223 @@
  // The free camera (ph_freecam.hpp). Ported from LinkFarore's PH-PC-Recomp (commit 4797c2a), runtime/src/assist.c.
 +// THE SEE-THROUGH CIRCLE'S ONE RULE (Dillon 2026-12-22): inside a circle round Link, hide only what is BIG (walls, the
 +// map, houses, trees, big rocks) and stands BETWEEN the camera and Link. Nothing else is ever hidden - Link, people,
@@ -1428,6 +1428,43 @@ index 7441eca..8bc7ded 100644
 +    for (const auto& [key, a] : g_areas)
 +        if (key.first == course && (key.second == map || (key.second < 0 && !hit))) hit = &a;  // (course and map first)
 +    return hit ? *hit : Area{};
++}
++// The ground's height under a point (the game's own map collision, the same sweep as wall_clear's, straight down
++// from `top` to `bottom` at x, z): the first face looking up it meets, or NAN for none.
++float ground_y(NtrCpu* c, float x, float z, float top, float bottom) {
++    constexpr uint32_t kSweep = 0x01FFBE78u;
++    const uint32_t mm = ntr_rd32(c, ph::kMapManager);
++    if (!detail::in_ram(mm) || top <= bottom) return NAN;
++    const uint32_t sp = R(13) & ~7u, out = sp - 0x100, a = sp - 0x130, b = sp - 0x140, ball = sp - 0x150, call_sp = sp - 0x200;
++    for (int k = 0; k < 3; k++) ntr_wr32(c, ball + 4 * k, 0);
++    ntr_wr32(c, ball + 12, uint32_t(detail::to_q12(0.2f)));
++    for (int k = 0; k < 5; k++) ntr_wr32(c, call_sp + 4 * k, 0);
++    ntr_wr32(c, call_sp, ball);
++    ntr_wr32(c, call_sp + 4, 0xFFFF);
++    ntr_wr32(c, call_sp + 8, 0x41);
++    const int steps = std::max(1, int(std::ceil((top - bottom) / 0.6f)));
++    for (int i = 0; i < steps; i++) {
++        const float y0 = top - (top - bottom) * float(i) / steps, y1 = top - (top - bottom) * float(i + 1) / steps;
++        const float p0[3] = {x, y0, z}, p1[3] = {x, y1, z};
++        for (int k = 0; k < 3; k++) {
++            ntr_wr32(c, b + 4 * k, uint32_t(detail::to_q12(p0[k])));
++            ntr_wr32(c, a + 4 * k, uint32_t(detail::to_q12(p1[k])));
++        }
++        uint32_t saved[16];
++        std::memcpy(saved, c->r, sizeof saved);
++        const uint32_t flags[5] = {c->n, c->z, c->c, c->v, c->q};
++        R(0) = mm, R(1) = out, R(2) = a, R(3) = b, R(13) = call_sp, R(14) = saved[15];
++        ntr_call(c, kSweep);
++        const bool hit = (R(0) & 0xFF) != 0;
++        std::memcpy(c->r, saved, sizeof saved);
++        c->n = flags[0], c->z = flags[1], c->c = flags[2], c->v = flags[3], c->q = flags[4];
++        if (!hit) continue;
++        float nrm[3], nl = 0;
++        for (int k = 0; k < 3; k++) nrm[k] = detail::q12(ntr_rd32(c, out + 0xC + 4 * k)), nl += nrm[k] * nrm[k];
++        nl = std::sqrt(nl);
++        if (nl > 1e-3f && nrm[1] / nl > 0.6f) return detail::q12(ntr_rd32(c, out + 4));  // (where the ball stopped: on it)
++    }
++    return NAN;
 +}
 +float wall_clear(NtrCpu* c, const float from[3], const float to[3], float feet_y) {
 +    constexpr uint32_t kSweep = 0x01FFBE78u;
@@ -1526,7 +1563,7 @@ index 7441eca..8bc7ded 100644
  FreeCam g_state;
  bool g_enabled = false;
  float g_applied = 0;  // the turn on the active camera (applied_yaw)
-@@ -15,13 +188,86 @@ float g_applied = 0;  // the turn on the active camera (applied_yaw)
+@@ -15,13 +225,86 @@ float g_applied = 0;  // the turn on the active camera (applied_yaw)
  struct Swung {
      uint32_t cam = 0, game[3] = {}, placed[3] = {};
  } g_swung;
@@ -1572,7 +1609,7 @@ index 7441eca..8bc7ded 100644
 +    ph_fade_on = 0;
 +    ph_bubble[0] = 0;
 +}
- 
++
 +// Away from the field (at sea, the game's screens): the renderer's correction off at once - the last one made on land
 +// would else stay on with the sea's own camera, whose update is not ours, and shake the ship as it turns (Dillon
 +// 2026-12-21).
@@ -1581,7 +1618,7 @@ index 7441eca..8bc7ded 100644
 +    if (ph_view_fix_on || g_render_cam) view_fix_off();
 +    g_applied = 0;  // (and no turn of ours added where the game reads its camera's angle: the ship's, the cannon's)
 +}
-+
+ 
 +void load_areas(const std::string& path) {
 +    g_areas.clear();
 +    std::ifstream f(path);
@@ -1614,7 +1651,7 @@ index 7441eca..8bc7ded 100644
  }  // namespace ph::freecam
  
  // The game's own camera code on entry (r0: the camera; AZEE, overlay 0): its step (0x02086D48), its update (0x02087040)
-@@ -31,6 +277,13 @@ float applied_yaw() { return g_enabled ? g_applied : 0.0f; }
+@@ -31,6 +314,13 @@ float applied_yaw() { return g_enabled ? g_applied : 0.0f; }
  extern "C" int ph_freecam_restore(NtrCpu* c) {
      using ph::freecam::g_swung;
      const uint32_t cam = c->r[0];
@@ -1628,7 +1665,7 @@ index 7441eca..8bc7ded 100644
      if (!g_swung.cam || cam != g_swung.cam) return 0;
      bool ours = true;  // (not when the game, or a loaded state, has moved it since)
      for (int i = 0; i < 3; i++) ours = ours && ntr_rd32(c, cam + 0x260 + 4 * i) == g_swung.placed[i];
-@@ -41,22 +294,254 @@ extern "C" int ph_freecam_restore(NtrCpu* c) {
+@@ -41,22 +331,267 @@ extern "C" int ph_freecam_restore(NtrCpu* c) {
  // Overlay 0 0x02087040 (AZEE): the camera's update, after it ran (args[0]: the camera).
  extern "C" void ph_camera_update(NtrCpu* c, const uint32_t* args) {
      using namespace ph::freecam;
@@ -1775,6 +1812,19 @@ index 7441eca..8bc7ded 100644
 +            if (detail::place(aim, th, psi, std::fmax(kWwWallLeast, bn * g_wall_t), np2, m2)) std::memcpy(np, np2, sizeof np2), std::memcpy(m, m2, sizeof m2);
 +        }
 +    }
++    // (the arm never under the ground: Dillon 2026-12-22, through the island he saw the sea below. Straight down from
++    // over Link's head at the camera's place, the ground there; the camera kept 0.5 over it, looking down at Link)
++    if (ww && g_walls) {
++        const float lmid2[3] = {link[0], link[1] + kWwLinkMid, link[2]};
++        const float gy = ground_y(c, np[0], np[2], std::fmax(np[1], link[1] + kWwLinkHead) + 1.0f, np[1] - 0.6f);
++        float aim[3], th, psi, bn;
++        if (!std::isnan(gy) && np[1] < gy + 0.5f && orbit_of(np, m, lmid2, aim, th, psi, bn)) {
++            const float th2 = std::asin(std::clamp((gy + 0.5f - aim[1]) / bn, -0.99f, 0.99f));
++            float np2[3];
++            int32_t m2[12];
++            if (th2 > th && detail::place(aim, std::fmin(th2, 1.3f), psi, bn, np2, m2)) std::memcpy(np, np2, sizeof np2), std::memcpy(m, m2, sizeof m2);
++        }
++    }
 +    if (ww && fc.weight() < 0.999f) {  // (part way between the game's place and the new one)
 +        const float w = fc.weight();
 +        for (int i = 0; i < 3; i++) np[i] = p[i] + (np[i] - p[i]) * w;
@@ -1888,7 +1938,7 @@ index 7441eca..8bc7ded 100644
      g_applied = yaw;
      for (int k = 0; k < 12; k++) ntr_wr32(c, cam + 0x1C + 4 * k, uint32_t(m[k]));
      g_swung.cam = cam;
-@@ -115,3 +600,79 @@ extern "C" void ph_freecam_aim(NtrCpu* c, const uint32_t* args) {
+@@ -115,3 +650,79 @@ extern "C" void ph_freecam_aim(NtrCpu* c, const uint32_t* args) {
      ntr_wr32(c, args[1], uint32_t(ph::freecam::detail::to_q12(x)));
      ntr_wr32(c, args[1] + 8, uint32_t(ph::freecam::detail::to_q12(z)));
  }
