@@ -1,0 +1,41 @@
+diff --git a/games/ph/frontend/src/ph_pad_hooks.cpp b/games/ph/frontend/src/ph_pad_hooks.cpp
+index 45709412..4806af4a 100644
+--- a/games/ph/frontend/src/ph_pad_hooks.cpp
++++ b/games/ph/frontend/src/ph_pad_hooks.cpp
+@@ -38,6 +38,7 @@ constexpr Addresses kEur = {0x020B7A10, 0x020B78E8, 0x020AEC64, 0x020B12D0, 0x02
+ const Addresses* A = &kUsa;
+ 
+ constexpr uint32_t kCameraHolder = 0x027E0F64;  // UnkStruct_027e0f64* (DTCM)
++constexpr uint32_t kStrokeFunc = 0x020B0B0C;  // PlayerControl::func_ov00_020b0b0c (AZEE): the sword stroke (pAngle, ...)
+ constexpr uint32_t kPlayerAngle = 0x027E0FAC;   // gPlayerAngle (DTCM): the way Link faces, in the world
+ constexpr uint32_t kPlayerPos = 0x027E0F94;     // gPlayerPos (DTCM): Link's Vec3p (x, y, z; 4096 = 1)
+ constexpr uint32_t kControlData = 0x027E0FCC;   // gPlayerControlData (DTCM): the character played now
+@@ -386,7 +387,27 @@ extern "C" int ph_pad_slash(NtrCpu* c) {
+     if (!g_active || !take(kSlash, ntr::KeyB)) return 0;  // (0: "mov r0, #0", no stroke)
+     const uint32_t kind = (g_held & kDpad) ? 3 : 2;
+     // (locked on: the slash goes at the target, whichever way he was stepping)
+-    if (int toward = 0; strafe_on() && lock_angle(c, toward)) ntr_wr16(c, kPlayerAngle, uint32_t(toward));
++    if (int toward = 0; strafe_on() && lock_angle(c, toward)) {
++        ntr_wr16(c, kPlayerAngle, uint32_t(toward));
++        // The stroke's own way (*pAngle, the function's second argument) is what the swing turns Link to (wwcam25:
++        // he still swung the way he stepped, Dillon 2026-12-22). The hook only has pCardinal (r5); where the function
++        // keeps pAngle is read from its prologue (its "mov rN, r1").
++        static int angle_reg = -2;
++        if (angle_reg == -2) {
++            angle_reg = -1;
++            if ((ntr_rd32(c, kStrokeFunc) & 0xFFFF0000u) == 0xE92D0000u)  // (push {...}: the overlay is in)
++                for (uint32_t i = 1; i < 12 && angle_reg < 0; i++) {
++                    const uint32_t ins = ntr_rd32(c, kStrokeFunc + 4 * i);
++                    if ((ins & 0xFFFF0FFFu) == 0xE1A00001u) angle_reg = int((ins >> 12) & 0xF);
++                }
++            if (angle_reg < 4 || angle_reg > 11) angle_reg = -1;
++            if (g_debug) std::fprintf(stderr, "pad: stroke angle register r%d\n", angle_reg);
++        }
++        if (angle_reg >= 0) {
++            const uint32_t pa = R(angle_reg);
++            if (pa >= 0x02000000u && pa < 0x02C00000u) ntr_wr16(c, pa, uint32_t(toward));
++        }
++    }
+     ntr_wr32(c, R(5), kind);  // *pCardinal
+     R(0) = 1;
+     return 1;
