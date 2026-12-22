@@ -624,7 +624,7 @@ index b40d95f..d74f940 100644
  
  static void test_hints() {
 diff --git a/engine/third_party/CMakeLists.txt b/engine/third_party/CMakeLists.txt
-index 8de7c94..258d620 100644
+index 8de7c94..5bff3ee 100644
 --- a/engine/third_party/CMakeLists.txt
 +++ b/engine/third_party/CMakeLists.txt
 @@ -28,6 +28,30 @@ if(NOT EXISTS ${MELONDS_DIR}/src/NDS.cpp)
@@ -667,7 +667,7 @@ index 8de7c94..258d620 100644
  string(REPLACE "\r\n" "\n" ffcc_stable_uv_body "${ffcc_stable_uv_body}")
  ffcc_patch(gpu3d_src GPU3D.cpp "void GPU3D::SubmitPolygon() noexcept\n{\n"
    "void GPU3D::SubmitPolygon() noexcept\n{\n${ffcc_stable_uv_body}")
-@@ -88,8 +114,87 @@ ffcc_patch(gpu3d_src GPU3D.cpp "bool FfccGxReplaying = false;\n"
+@@ -88,8 +114,90 @@ ffcc_patch(gpu3d_src GPU3D.cpp "bool FfccGxReplaying = false;\n"
  # matrix read back by the game all see it, as on his, so the game's own culling follows the wider view.
  ffcc_patch(gpu3d_src GPU3D.cpp "void GPU3D::UpdateClipMatrix() noexcept\n{\n    if (!ClipMatrixDirty) return;\n    ClipMatrixDirty = false;\n\n    memcpy(ClipMatrix, ProjMatrix, 16*4);\n    MatrixMult4x4(ClipMatrix, PosMatrix);\n}\n"
    "void GPU3D::UpdateClipMatrix() noexcept\n{\n    // ffcc patch: the seam camera's view the matrix was made for (with the union, each list's own screen's: ffcc_seam_half)\n    const int ffcc_half = ffcc_seam_half(ffcc_seam_k, ffcc_seam_union, ffcc_seam_build_half);\n    // (and, when the game did not widen its projection, the wide texture's extra columns: x narrowed to 256 of them)\n    const int ffcc_wx = ffcc_seam_k >= 0 && FfccWideExtra > 0 && !FFCC_WIDE_ACTIVE ? FfccWideExtra : 0;\n    static int ffcc_seam_was[5] = {-1, 0x1000, 0, -1, 0};\n    const bool ffcc_seam_moved = ffcc_seam_was[0] != ffcc_seam_k || ffcc_seam_was[1] != ffcc_seam_s || ffcc_seam_was[2] != ffcc_seam_cy || ffcc_seam_was[3] != ffcc_half || ffcc_seam_was[4] != ffcc_wx;\n    if (!ClipMatrixDirty && !ffcc_seam_moved) return;\n    ClipMatrixDirty = false;\n    ffcc_seam_was[0] = ffcc_seam_k; ffcc_seam_was[1] = ffcc_seam_s; ffcc_seam_was[2] = ffcc_seam_cy; ffcc_seam_was[3] = ffcc_half; ffcc_seam_was[4] = ffcc_wx;\n\n    memcpy(ClipMatrix, ProjMatrix, 16*4);\n    MatrixMult4x4(ClipMatrix, PosMatrix);\n    if (ffcc_seam_k >= 0) ffcc_seam_clip(ClipMatrix, ffcc_seam_s, ffcc_seam_cy, ffcc_half); // ffcc patch\n    if (ffcc_wx) ffcc_seam_narrow_x(ClipMatrix, ffcc_wx); // ffcc patch\n}\n")
@@ -739,6 +739,9 @@ index 8de7c94..258d620 100644
 +                ph_top = std::max(ph_top, (ex - ph_link_eye[0]) * ph_up_eye[0] + (ey - ph_link_eye[1]) * ph_up_eye[1] + (ez - ph_link_eye[2]) * ph_up_eye[2]);
 +            }
 +            if (ph_top < -0.4f) poly->Attr |= (1u << 10); // (his middle is his feet + 0.6)
++            // (indoors, what lies wholly 2 units under his feet - a model's parts below the floor, out of the room, seen in
++            // the black past the map from our camera - is not drawn: bit 8, Dillon 2026-12-22)
++            if (ph_view_dark && ph_top < -2.6f) poly->Attr |= (1u << 8);
 +            (void)ph_low;
 +        }
 +    }
@@ -756,7 +759,7 @@ index 8de7c94..258d620 100644
  # The union (runtime/include/ntr/seam_union.h; Phantom Hourglass): each polygon's key (attributes, texture, palette and
  # its vertices' texture coordinates, before the view cuts it) and whether the view cut it, kept by its place in polygon
  # RAM (GPU.cpp matches the two screens' lists by it); the list being filled is the other screen's after each swap.
-@@ -99,12 +204,54 @@ ffcc_patch(gpu3d_src GPU3D.cpp "    Polygon* poly = &CurPolygonRAM[NumPolygons++
+@@ -99,12 +207,54 @@ ffcc_patch(gpu3d_src GPU3D.cpp "    Polygon* poly = &CurPolygonRAM[NumPolygons++
    "    Polygon* poly = &CurPolygonRAM[NumPolygons++];\n    {   // ffcc patch: the union's key\n        const ptrdiff_t ffcc_at = poly - &PolygonRAM[0];\n        bool ffcc_cut = nverts != ffcc_n0;\n        for (int i = 0; i < nverts; i++) ffcc_cut = ffcc_cut || clippedvertices[i].Clipped;\n        if (ffcc_at >= 0 && ffcc_at < 4096) ffcc_poly_key[ffcc_at] = ffcc_key, ffcc_poly_clipped[ffcc_at] = ffcc_cut ? 1 : 0;\n    }\n")
  ffcc_patch(gpu3d_src GPU3D.cpp "        if (FlushRequest)\n        {\n            CurRAMBank = CurRAMBank?0:1;\n"
    "        if (FlushRequest)\n        {\n            if (ffcc_seam_build_half >= 0) ffcc_seam_build_half ^= 1; // ffcc patch: the union (the other screen's list next)\n            CurRAMBank = CurRAMBank?0:1;\n")
@@ -811,20 +814,20 @@ index 8de7c94..258d620 100644
  ffcc_patch(gpu3d_gl_src GPU3D_OpenGL.cpp "    if (betterpolygons == BetterPolygons && scale == ScaleFactor)\n        return;\n"
    "    if (betterpolygons == BetterPolygons && scale == ScaleFactor && ScreenW == (256 + 2 * FfccWideExtra) * scale) // ffcc patch\n        return;\n")
  ffcc_patch(gpu3d_gl_src GPU3D_OpenGL.cpp "    ScreenW = 256 * scale;\n"
-@@ -150,6 +297,12 @@ ffcc_patch(gpu3d_gl_src GPU3D_OpenGL.cpp "GLRenderer3D::~GLRenderer3D()\n{\n"
+@@ -150,6 +300,12 @@ ffcc_patch(gpu3d_gl_src GPU3D_OpenGL.cpp "GLRenderer3D::~GLRenderer3D()\n{\n"
    "int FfccTranslucentDepth = 0; // ffcc patch: the depth of field wants the translucent polygons' depth\nstatic GLuint FfccDofDepthTex = 0, FfccDofDepthFB = 0; // ffcc patch\nstatic int FfccDofDepthW = 0, FfccDofDepthH = 0;\nstatic bool FfccDofDepthFresh = false;\nstatic GLuint FfccDofAlphaTexOwn = 0; // ffcc patch: the frontmost translucent polygon's alpha, where one is\nunsigned FfccDofBackTex = 0, FfccDofAlphaTex = 0; // ffcc patch: opaque depth and that alpha (0: none this frame)\n\nGLRenderer3D::~GLRenderer3D()\n{\n    if (FfccDofDepthTex) { glDeleteTextures(1, &FfccDofDepthTex); glDeleteTextures(1, &FfccDofAlphaTexOwn); glDeleteFramebuffers(1, &FfccDofDepthFB); } // ffcc patch\n    FfccDofDepthTex = FfccDofDepthFB = FfccDofAlphaTexOwn = 0, FfccDofDepthW = FfccDofDepthH = 0, FfccDofDepthFresh = false;\n")
  ffcc_patch(gpu3d_gl_src GPU3D_OpenGL.cpp "            glDrawArrays(GL_TRIANGLES, 0, 2*3);\n        }\n    }\n}\n"
    "            glDrawArrays(GL_TRIANGLES, 0, 2*3);\n        }\n    }\n    if (FfccTranslucentDepth) // ffcc patch\n    {\n        if (!FfccDofDepthTex || FfccDofDepthW != ScreenW || FfccDofDepthH != ScreenH)\n        {\n            if (!FfccDofDepthTex) { glGenTextures(1, &FfccDofDepthTex); glGenTextures(1, &FfccDofAlphaTexOwn); glGenFramebuffers(1, &FfccDofDepthFB); }\n            glBindTexture(GL_TEXTURE_2D, FfccDofAlphaTexOwn);\n            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);\n            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);\n            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);\n            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);\n            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, ScreenW, ScreenH, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);\n            glBindTexture(GL_TEXTURE_2D, FfccDofDepthTex);\n            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);\n            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);\n            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);\n            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);\n            glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, ScreenW, ScreenH, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, NULL);\n            glBindFramebuffer(GL_FRAMEBUFFER, FfccDofDepthFB);\n            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, FfccDofDepthTex, 0);\n            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, FfccDofAlphaTexOwn, 0);\n            const GLenum bufs[2] = {GL_COLOR_ATTACHMENT0, GL_NONE};\n            glDrawBuffers(2, bufs);\n            glReadBuffer(GL_NONE);\n            FfccDofDepthW = ScreenW, FfccDofDepthH = ScreenH;\n        }\n        glBindFramebuffer(GL_READ_FRAMEBUFFER, MainFramebuffer);\n        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, FfccDofDepthFB);\n        glBlitFramebuffer(0, 0, ScreenW, ScreenH, 0, 0, ScreenW, ScreenH, GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT, GL_NEAREST);\n        glBindFramebuffer(GL_FRAMEBUFFER, FfccDofDepthFB);\n        { const GLfloat zero[4] = {0, 0, 0, 0}; glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE); glClearBufferfv(GL_COLOR, 0, zero); }\n        CurShaderID = -1; // (edge marking and fog passes just used their own programs: UseRenderShader would skip)\n        UseRenderShader(flags);\n        glUniform1i(RenderModeULoc, RenderMode_Translucent);\n        glBindVertexArray(VertexArrayID);\n        glDisable(GL_BLEND);\n        glDisable(GL_STENCIL_TEST);\n        glDepthMask(GL_TRUE);\n        for (int i = 0; i < NumFinalPolys; i++)\n        {\n            const RendererPolygon* rp = &PolygonList[i];\n            if (!rp->PolyData->Translucent || rp->PolyData->IsShadowMask || rp->PolyData->IsShadow) continue;\n            if (((rp->PolyData->Attr >> 16) & 0x1F) < 2) continue;\n            { // (a veil over the picture, fog or a shadow: more than a quarter of the screen, left out)\n                s32 x0 = 1 << 30, y0 = 1 << 30, x1 = -(1 << 30), y1 = -(1 << 30);\n                for (u32 j = 0; j < rp->PolyData->NumVertices; j++)\n                {\n                    const s32* f = rp->PolyData->Vertices[j]->FinalPosition;\n                    x0 = std::min(x0, f[0]), x1 = std::max(x1, f[0]), y0 = std::min(y0, f[1]), y1 = std::max(y1, f[1]);\n                }\n                if (s64(std::min(x1, 256) - std::max(x0, 0)) * (std::min(y1, 192) - std::max(y0, 0)) > 256 * 192 / 4) continue;\n            }\n            glDepthFunc((rp->PolyData->Attr & (1<<14)) ? GL_LEQUAL : GL_LESS);\n            RenderSinglePolygon(i);\n        }\n        glEnable(GL_STENCIL_TEST);\n        glEnable(GL_BLEND);\n        glBindFramebuffer(GL_FRAMEBUFFER, MainFramebuffer);\n        FfccDofDepthFresh = true;\n    }\n}\n")
 +ffcc_patch(gpu3d_gl_src GPU3D_OpenGL.cpp "    int flags = (int)wbuffer;\n    if (CurShaderID == flags) return;\n    glUseProgram(RenderShader[flags]);\n    CurShaderID = flags;\n\n    RenderModeULoc = glGetUniformLocation(RenderShader[flags], \"uRenderMode\");\n"
 +  "    int flags = (int)wbuffer;\n    if (CurShaderID != flags)\n    {\n        glUseProgram(RenderShader[flags]);\n        CurShaderID = flags;\n        RenderModeULoc = glGetUniformLocation(RenderShader[flags], \"uRenderMode\");\n    }\n    // ph patch: the see-through circle round Link (ph_bubble: on, centre, radius, his depth)\n    glUniform4f(glGetUniformLocation(RenderShader[flags], \"uPhBubble\"), ph_bubble[0], ph_bubble[1], ph_bubble[2], ph_bubble[3]);\n    glUniform3f(glGetUniformLocation(RenderShader[flags], \"uPhBubbleZ\"), ph_bubble[4], ph_bubble[5], ph_bubble[6]);\n")
 +ffcc_patch(gpu3d_gl_src GPU3D_OpenGL.cpp "        if (poly->WBuffer)    vtxattr |= (1<<9);\n"
-+  "        if (poly->WBuffer)    vtxattr |= (1<<9);\n        if (polyattr & (1<<10)) vtxattr |= (1<<10); // ph patch: kept by the see-through circle (Link, a character)\n        if (polyattr & (1<<9)) vtxattr |= (1<<13); // ph patch: ground, cleared only over the feet line\n")
++  "        if (poly->WBuffer)    vtxattr |= (1<<9);\n        if (polyattr & (1<<10)) vtxattr |= (1<<10); // ph patch: kept by the see-through circle (Link, a character)\n        if (polyattr & (1<<9)) vtxattr |= (1<<13); // ph patch: ground, cleared only over the feet line\n        if (polyattr & (1<<8)) vtxattr |= (1<<12); // ph patch: under the floor indoors, not drawn\n")
 +ffcc_patch(gpu3d_gl_src GPU3D_OpenGL.cpp "void GLRenderer3D::UseRenderShader(bool wbuffer)\n"
 +  "extern \"C\" float ph_bubble[8]; // ph patch (GPU3D.cpp)\nvoid GLRenderer3D::UseRenderShader(bool wbuffer)\n")
  ffcc_write_patched(gpu3d_gl_src ${CMAKE_CURRENT_BINARY_DIR}/melonds_patched/GPU3D_OpenGL.cpp)
  
  # GPU_OpenGL.cpp: with FfccWideExtra set, the final output (both screens' layers) is (256 + 2 * extra) pixels wide: engine
-@@ -342,6 +495,14 @@ ffcc_patch(gpu2d_gl_src GPU2D_OpenGL.cpp "    glDisable(GL_SCISSOR_TEST);\n}\n\n
+@@ -342,6 +498,14 @@ ffcc_patch(gpu2d_gl_src GPU2D_OpenGL.cpp "    glDisable(GL_SCISSOR_TEST);\n}\n\n
  
  void GLRenderer2D::DrawSprites(u32 line)
  ]=])
@@ -839,7 +842,7 @@ index 8de7c94..258d620 100644
  ffcc_write_patched(gpu2d_gl_src ${CMAKE_CURRENT_BINARY_DIR}/melonds_patched/GPU2D_OpenGL.cpp)
  
  # NDSCart.cpp: fast cartridge transfers. The game reads the card with the CPU waiting on every word, at the card's
-@@ -410,6 +571,8 @@ ffcc_write_patched(spi_src ${CMAKE_CURRENT_BINARY_DIR}/melonds_patched/SPI.cpp)
+@@ -410,6 +574,8 @@ ffcc_write_patched(spi_src ${CMAKE_CURRENT_BINARY_DIR}/melonds_patched/SPI.cpp)
  # made GLSL ES by gles_compute_fixes.cmake (written beside it, so its #include "GPU3D_Compute_shaders.h" finds that).
  # tools/check_gles_compute.py checks them.
  file(READ ${MS}/GPU3D_Compute.cpp gpu3d_compute_src)
@@ -848,7 +851,7 @@ index 8de7c94..258d620 100644
  string(REPLACE "\r\n" "\n" gpu3d_compute_src "${gpu3d_compute_src}")
  ffcc_patch(gpu3d_compute_src GPU3D_Compute.cpp "namespace melonDS\n{\n\nComputeRenderer3D::ComputeRenderer3D"
    "namespace melonDS\n{\n\nextern int FfccWideExtra; // ph patch\nint FfccComputeOutputWidth = 0; // ph patch: padded width in DS pixels for the 2D compositor's texture coordinates\n\nComputeRenderer3D::ComputeRenderer3D")
-@@ -649,7 +812,7 @@ u32 TexcacheOpenGLLoader::FfccMaxSide() const
+@@ -649,7 +815,7 @@ u32 TexcacheOpenGLLoader::FfccMaxSide() const
  void TexcacheOpenGLLoader::DeleteTexture(GLuint handle)
  ")
  ffcc_write_patched(texcache_gl_src ${CMAKE_CURRENT_BINARY_DIR}/melonds_patched/GPU3D_TexcacheOpenGL.cpp)
@@ -857,7 +860,7 @@ index 8de7c94..258d620 100644
    configure_file(${MS}/${f} ${CMAKE_CURRENT_BINARY_DIR}/melonds_patched/${f} COPYONLY)
  endforeach()
  
-@@ -800,6 +963,14 @@ ffcc_patch(shader_3DRenderFS 3DRenderFS.glsl "vec4 FinalColor()\n{\n" "${ffcc_sm
+@@ -800,6 +966,14 @@ ffcc_patch(shader_3DRenderFS 3DRenderFS.glsl "vec4 FinalColor()\n{\n" "${ffcc_sm
  # (texture filters: fPolygonAttr.z 3 is a texture drawn smoothed, set by 3DRenderVS below)
  ffcc_patch(shader_3DRenderFS 3DRenderFS.glsl "            tcol = vec4(texture(CurTexture, texcoord)) / vec4(63,63,63,31);\n"
    "            tcol = vec4(texture(CurTexture, texcoord)) / vec4(63,63,63,31);\n        else if (fPolygonAttr.z == 3) // ffcc patch: smoothed\n            tcol = SmoothTexel(texcoord);\n")
@@ -868,7 +871,7 @@ index 8de7c94..258d620 100644
 +ffcc_patch(shader_3DRenderFS 3DRenderFS.glsl "uniform int uRenderMode; // 0=opaque 1=translucent 2=shadowmask\n"
 +  "uniform int uRenderMode; // 0=opaque 1=translucent 2=shadowmask\nuniform vec4 uPhBubble; // ph patch\nuniform vec3 uPhBubbleZ;\n")
 +ffcc_patch(shader_3DRenderFS 3DRenderFS.glsl "void main()\n{\n    if (uRenderMode == 2)\n"
-+  "void main()\n{\n    if (uPhBubble.x > 0.5) // ph patch: the see-through circle\n    {\n        vec2 ph_p = gl_FragCoord.xy / uScreenSize;\n        vec2 ph_d = ph_p - uPhBubble.yz;\n        ph_d.x *= uScreenSize.x / uScreenSize.y;\n        float ph_r = length(ph_d) / uPhBubble.w;\n#ifdef WBuffer\n        bool ph_near = fZ < uPhBubbleZ.y;\n#else\n        bool ph_near = gl_FragCoord.z < uPhBubbleZ.x;\n#endif\n        if (ph_r < 1.0 && ph_near && (fPolygonAttr.x & 0x400) == 0 && ((fPolygonAttr.x & 0x2000) == 0 || ph_p.y < uPhBubbleZ.z))\n        {\n            int ph_ix = int(mod(gl_FragCoord.x, 4.0)), ph_iy = int(mod(gl_FragCoord.y, 4.0));\n            int ph_b = (ph_iy == 0) ? ((ph_ix == 0) ? 0 : (ph_ix == 1) ? 8 : (ph_ix == 2) ? 2 : 10) : (ph_iy == 1) ? ((ph_ix == 0) ? 12 : (ph_ix == 1) ? 4 : (ph_ix == 2) ? 14 : 6) : (ph_iy == 2) ? ((ph_ix == 0) ? 3 : (ph_ix == 1) ? 11 : (ph_ix == 2) ? 1 : 9) : ((ph_ix == 0) ? 15 : (ph_ix == 1) ? 7 : (ph_ix == 2) ? 13 : 5);\n            float ph_t = clamp((1.0 - ph_r) / 0.2, 0.0, 1.0);\n            if (ph_t * 16.0 > float(ph_b) + 0.5) discard;\n        }\n    }\n    if (uRenderMode == 2)\n")
++  "void main()\n{\n    if (uPhBubble.x > 0.5 && (fPolygonAttr.x & 0x1000) != 0) discard; // ph patch: under the floor indoors\n    if (uPhBubble.x > 0.5) // ph patch: the see-through circle\n    {\n        vec2 ph_p = gl_FragCoord.xy / uScreenSize;\n        vec2 ph_d = ph_p - uPhBubble.yz;\n        ph_d.x *= uScreenSize.x / uScreenSize.y;\n        float ph_r = length(ph_d) / uPhBubble.w;\n#ifdef WBuffer\n        bool ph_near = fZ < uPhBubbleZ.y;\n#else\n        bool ph_near = gl_FragCoord.z < uPhBubbleZ.x;\n#endif\n        if (ph_r < 1.0 && ph_near && (fPolygonAttr.x & 0x400) == 0 && ((fPolygonAttr.x & 0x2000) == 0 || ph_p.y < uPhBubbleZ.z))\n        {\n            int ph_ix = int(mod(gl_FragCoord.x, 4.0)), ph_iy = int(mod(gl_FragCoord.y, 4.0));\n            int ph_b = (ph_iy == 0) ? ((ph_ix == 0) ? 0 : (ph_ix == 1) ? 8 : (ph_ix == 2) ? 2 : 10) : (ph_iy == 1) ? ((ph_ix == 0) ? 12 : (ph_ix == 1) ? 4 : (ph_ix == 2) ? 14 : 6) : (ph_iy == 2) ? ((ph_ix == 0) ? 3 : (ph_ix == 1) ? 11 : (ph_ix == 2) ? 1 : 9) : ((ph_ix == 0) ? 15 : (ph_ix == 1) ? 7 : (ph_ix == 2) ? 13 : 5);\n            float ph_t = clamp((1.0 - ph_r) / 0.2, 0.0, 1.0);\n            if (ph_t * 16.0 > float(ph_b) + 0.5) discard;\n        }\n    }\n    if (uRenderMode == 2)\n")
  ffcc_write_patched(shader_3DRenderFS ${CMAKE_CURRENT_BINARY_DIR}/melonds_patched/OpenGL_shaders/3DRenderFS.glsl)
  # 3DRenderVS: the DS's "depth equal" test (polygon attribute bit 14) passes within a margin (0x200 in Z-buffer mode, 0xFF
  # in W-buffer mode); melonDS's OpenGL renderer uses plain GL_LEQUAL ("TODO: proper 'equal' depth test!" in
