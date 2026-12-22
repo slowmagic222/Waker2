@@ -1,3 +1,5 @@
+# wwcam28 = your v81 exactly (built from ww-camera-v81.diff on 1d26c80), bin/PhantomTracks-wwcam28-x86_64.AppImage sha f68f72145d37d08d1b2a1a61e6b98acea2a6cc71ee908a5c30d7daf7d742778f. Copy to the Deck when Dillon asks / it is awake.
+
 # v81 = Mac's version of the 15:58Z batch, built AND tested on the Mac (from v79, instead of the untested v80; both were run side by side here):
 1. Doors/exits: a cutscene whose game camera ctrl stays play's (0 field, 9 house) is not a scene for the free camera (main.cpp cam_scene) - our camera, its turn and place kept through the walk; no silhouette during it (set_door), so the black iris shows clean. Tested inside0 out and back in: no swing to the game's place, walking Down stays Down.
 2. Auto-rise for what hides him (g_vis_lift / g_vis_in) off everywhere (PH_FREECAM_VISRISE=1 old); ground up-and-over kept. 8 places: next to a house the view is the wall with his silhouette.
