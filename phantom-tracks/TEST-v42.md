@@ -1,3 +1,5 @@
+# v74 = v73 + targeting skips enemies more than 1u under Link's feet (staged underground; a locked one that goes under is lost). Dillon 07:21Z. Small-room camera: waiting on Dillon's pick (a/b/c card).
+
 # wwcam25 AppImage = v73 (v72 + strafing), UNTESTED at Dillon's ask ("skip the test and let me try", 07:19Z), sha256 96bc25a7965b39b89eb1127184cb17522a126304e594b1f5166cc671556e2805. Copy to the Deck 1tb/phantom/ now. Small-room camera fix NOT in it yet.
 
 # v73 = v72 + the targeting thread's strafing (applied cleanly, builds): with Button actions on and locked, up = toward the target, down = away, left/right = circle it; Link faces the target while moving (gPlayerAngle, LinkStateMove only; rolls keep their own way); B slash aims at it. PH_TARGET_STRAFE=0 off. Untested on ROM: check with an enemy, L held + stick left/right, then B. Watch: if he slides sideways but still faces his step direction, the game draws from an earlier angle copy - report. Put your small-room camera fix on top of ww-camera-v73.diff.
