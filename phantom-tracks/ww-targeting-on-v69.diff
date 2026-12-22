@@ -1,0 +1,527 @@
+diff --git a/games/ph/frontend/CMakeLists.txt b/games/ph/frontend/CMakeLists.txt
+index 98fde8ce..99d96c8c 100644
+--- a/games/ph/frontend/CMakeLists.txt
++++ b/games/ph/frontend/CMakeLists.txt
+@@ -89,7 +89,7 @@ if(ANDROID)
+   # SDL's Android activity loads the program as libmain.so and calls its SDL_main.
+   add_library(main SHARED src/main.cpp ${NTR_ENGINE_SRC}/game_module.cpp src/ph_game.cpp src/ph_hooks.cpp src/ph_stick.cpp src/ph_temple.cpp src/ph_warp.cpp src/ph_dev.cpp ${NTR_ENGINE_SRC}/dev_menu.cpp ${NTR_ENGINE_SRC}/save_sink.cpp ${NTR_ENGINE_SRC}/dev_save.cpp ${NTR_ENGINE_SRC}/dev_states.cpp src/ph_text.cpp ${NTR_ENGINE_SRC}/bmg_text.cpp src/ph_dialogue.cpp src/ph_dialogue_rules.cpp
+               ${PH_HD_FONT_SRC} ${PH_BUTTON_ICONS_SRC} ${NTR_ENGINE_SRC}/png.cpp ${NTR_ENGINE_SRC}/android_bridge.cpp ${NTR_ENGINE_SRC}/pad_input.cpp ${NTR_ENGINE_SRC}/second_display.cpp ${NTR_ENGINE_SRC}/gl_present.cpp ${NTR_ENGINE_SRC}/ui_text.cpp ${NTR_ENGINE_SRC}/rom_art.cpp ${NTR_ENGINE_SRC}/gles_compat.cpp
+-              src/achievements.cpp ${NTR_ENGINE_SRC}/log_file.cpp ${NTR_ENGINE_SRC}/perf_log.cpp ${NTR_ENGINE_SRC}/cpu_info.cpp ${NTR_ENGINE_SRC}/button_map.cpp ${NTR_ENGINE_SRC}/touch_seq.cpp ${NTR_ENGINE_SRC}/aim_hud.cpp ${NTR_ENGINE_SRC}/stroke.cpp ${NTR_ENGINE_SRC}/item_aim.cpp ${NTR_ENGINE_SRC}/vehicle_input.cpp ${NTR_ENGINE_SRC}/touch_zones.cpp ${NTR_ENGINE_SRC}/vehicle_binds.cpp src/ph_actions.cpp src/ph_aim.cpp src/ph_boat.cpp src/ph_pad_hooks.cpp src/ph_freecam.cpp src/ph_mapobj.cpp src/ph_prompt.cpp src/ph_adventure.cpp src/ph_adventure_art.cpp src/ph_adventure_draw.cpp)
++              src/achievements.cpp ${NTR_ENGINE_SRC}/log_file.cpp ${NTR_ENGINE_SRC}/perf_log.cpp ${NTR_ENGINE_SRC}/cpu_info.cpp ${NTR_ENGINE_SRC}/button_map.cpp ${NTR_ENGINE_SRC}/touch_seq.cpp ${NTR_ENGINE_SRC}/aim_hud.cpp ${NTR_ENGINE_SRC}/stroke.cpp ${NTR_ENGINE_SRC}/item_aim.cpp ${NTR_ENGINE_SRC}/vehicle_input.cpp ${NTR_ENGINE_SRC}/touch_zones.cpp ${NTR_ENGINE_SRC}/vehicle_binds.cpp src/ph_actions.cpp src/ph_aim.cpp src/ph_boat.cpp src/ph_pad_hooks.cpp src/ph_freecam.cpp src/ph_mapobj.cpp src/ph_prompt.cpp src/ph_target.cpp src/ph_adventure.cpp src/ph_adventure_art.cpp src/ph_adventure_draw.cpp)
+   target_include_directories(main PRIVATE src ${NTR_ENGINE_SRC} ${NTR_ENGINE_DIR}/third_party/stb)
+   ntr_dev_save(main)  # (developer builds: a save for the dev sandbox, cmake/DevSave.cmake)
+   target_compile_options(main PRIVATE -O2)
+@@ -159,7 +159,7 @@ endif()
+ # ---- the program ----
+ add_executable(PhantomHourglass src/main.cpp ${NTR_ENGINE_SRC}/pad_input.cpp ${NTR_ENGINE_SRC}/game_module.cpp src/ph_game.cpp src/ph_hooks.cpp src/ph_stick.cpp src/ph_temple.cpp src/ph_warp.cpp src/ph_dev.cpp ${NTR_ENGINE_SRC}/dev_menu.cpp ${NTR_ENGINE_SRC}/save_sink.cpp ${NTR_ENGINE_SRC}/dev_save.cpp ${NTR_ENGINE_SRC}/dev_states.cpp src/ph_text.cpp ${NTR_ENGINE_SRC}/bmg_text.cpp src/ph_dialogue.cpp src/ph_dialogue_rules.cpp
+                ${PH_HD_FONT_SRC} ${PH_BUTTON_ICONS_SRC} ${NTR_ENGINE_SRC}/png.cpp ${NTR_ENGINE_SRC}/gl_present.cpp ${NTR_ENGINE_SRC}/ui_text.cpp ${NTR_ENGINE_SRC}/menu.cpp ${NTR_ENGINE_SRC}/menu_draw.cpp ${NTR_ENGINE_SRC}/menu_model.cpp ${NTR_ENGINE_SRC}/rom_art.cpp ${NTR_ENGINE_SRC}/http_get.cpp src/achievements.cpp
+-               ${NTR_ENGINE_SRC}/log_file.cpp ${NTR_ENGINE_SRC}/perf_log.cpp ${NTR_ENGINE_SRC}/bug_report.cpp ${NTR_ENGINE_SRC}/cpu_info.cpp ${NTR_ENGINE_SRC}/button_map.cpp ${NTR_ENGINE_SRC}/touch_seq.cpp ${NTR_ENGINE_SRC}/aim_hud.cpp ${NTR_ENGINE_SRC}/stroke.cpp ${NTR_ENGINE_SRC}/item_aim.cpp ${NTR_ENGINE_SRC}/vehicle_input.cpp ${NTR_ENGINE_SRC}/touch_zones.cpp ${NTR_ENGINE_SRC}/vehicle_binds.cpp src/ph_actions.cpp src/ph_aim.cpp src/ph_boat.cpp src/ph_pad_hooks.cpp src/ph_freecam.cpp src/ph_mapobj.cpp src/ph_prompt.cpp src/ph_adventure.cpp src/ph_adventure_art.cpp src/ph_adventure_draw.cpp)
++               ${NTR_ENGINE_SRC}/log_file.cpp ${NTR_ENGINE_SRC}/perf_log.cpp ${NTR_ENGINE_SRC}/bug_report.cpp ${NTR_ENGINE_SRC}/cpu_info.cpp ${NTR_ENGINE_SRC}/button_map.cpp ${NTR_ENGINE_SRC}/touch_seq.cpp ${NTR_ENGINE_SRC}/aim_hud.cpp ${NTR_ENGINE_SRC}/stroke.cpp ${NTR_ENGINE_SRC}/item_aim.cpp ${NTR_ENGINE_SRC}/vehicle_input.cpp ${NTR_ENGINE_SRC}/touch_zones.cpp ${NTR_ENGINE_SRC}/vehicle_binds.cpp src/ph_actions.cpp src/ph_aim.cpp src/ph_boat.cpp src/ph_pad_hooks.cpp src/ph_freecam.cpp src/ph_mapobj.cpp src/ph_prompt.cpp src/ph_target.cpp src/ph_adventure.cpp src/ph_adventure_art.cpp src/ph_adventure_draw.cpp)
+ target_compile_definitions(PhantomHourglass PRIVATE "PH_BUILD_LABEL=\"${PH_BUILD_LABEL}\"" "NTR_BUILD_LABEL=\"${PH_BUILD_LABEL}\"")
+ target_include_directories(PhantomHourglass PRIVATE src ${NTR_ENGINE_SRC} ${NTR_ENGINE_DIR}/third_party/stb)
+ set_target_properties(PhantomHourglass PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+diff --git a/games/ph/frontend/src/main.cpp b/games/ph/frontend/src/main.cpp
+index 17ff5318..b1963495 100644
+--- a/games/ph/frontend/src/main.cpp
++++ b/games/ph/frontend/src/main.cpp
+@@ -102,6 +102,7 @@ extern "C" int ph_msg_box_pct;  // (engine/third_party/CMakeLists.txt, the GPU2D
+ #include "ph_freecam.hpp"
+ #include "ph_mapobj.hpp"
+ #include "ph_prompt.hpp"
++#include "ph_target.hpp"
+ #include "ph_crest.hpp"
+ #include "ph_temple.hpp"
+ #include "ph_warp.hpp"  // (the Android menu's warp rows)
+@@ -1077,9 +1078,10 @@ public:
+         // once let go below 30%; in a script, its L stands for the trigger.)
+         {
+             const int lt = live ? s_.trigger_l.load() : ((held & ntr::KeyL) ? 1000 : 0);
++            // (held, it locks on to a target instead when there is one: ph_target.hpp, below with the action prompt)
+             if (lt > 600 && !lt_down_) {
+-                lt_down_ = true;
+-                if (free_cam_steer_last_ && link_free) ph::freecam::state().recenter();
++                lt_down_ = true, lt_pull_ = true;
++                lt_recenter_ = free_cam_steer_last_ && link_free;
+             } else if (lt < 300) lt_down_ = false;
+         }
+         // (the Item hold setting's Toggle: a press of L or R keeps it held for the game until pressed again - not in
+@@ -1211,6 +1213,42 @@ public:
+         // (touch-screen mode 54) gets a guide while the controller's pointer is up.
+         prompt_ = {};
+         draw_panel_ = false;
++        // Wind Waker style targeting (ph_target.hpp, Dillon 2026-12-22): the left trigger held locks on to the enemy or
++        // person nearest in front of Link (free camera on, Wind Waker style, on land, no conversation or cutscene); a
++        // pull with nothing to lock on to recentres the camera as before.
++        lock_on_ = false;
++        {
++            const bool can = !s_.europe && ph::freecam::enabled() && ph::freecam::style() == ph::freecam::Style::WindWaker &&
++                             rt_->peek32(ph::freecam::kGameMode) == 2 && !message && !cutscene && !boat_on;
++            const auto peek = [this](uint32_t a) { return rt_->peek32(a); };
++            const float px = float(int32_t(peek(ph::prompt::kPlayerPos))) / 4096.0f;
++            const float py = float(int32_t(peek(ph::prompt::kPlayerPos + 4))) / 4096.0f;
++            const float pz = float(int32_t(peek(ph::prompt::kPlayerPos + 8))) / 4096.0f;
++            const uint32_t ang = (peek(ph::prompt::kPlayerAngle & ~3u) >> (8 * (ph::prompt::kPlayerAngle & 2))) & 0xFFFF;
++            const float fa = float(ang) * (6.2831853f / 65536.0f);
++            const ph::target::Target& t =
++                lock_.step(peek, can && lt_down_, can && lt_pull_ && lt_recenter_, px, py, pz, std::sin(fa), std::cos(fa));
++            if (lt_pull_ && lt_recenter_ && !t.on) ph::freecam::state().recenter();
++            if (lt_pull_ && ph::padhooks::debug())
++                std::fprintf(stderr, "pad: target %s%s (frame %llu)\n", t.on ? (t.enemy ? "enemy" : "person") : "none",
++                             t.on ? "" : lt_recenter_ ? ", recentre" : "", (unsigned long long)f);
++            lt_pull_ = false;
++            if (t.on) {
++                lock_on_ = true;
++                ph::freecam::set_lock(true, t.x, t.y, t.z, t.head);
++                // (the arrow: our picture's place for it, else the game's own camera's)
++                float ax = 0, ay = 0;
++                lock_arrow_ = ph::freecam::lock_arrow(ax, ay);
++                if (lock_arrow_) {
++                    lock_x_ = ax, lock_y_ = ay;
++                } else if (float sx = 0, sy = 0; ph::prompt::project(peek, ph::freecam::active_camera(peek), t.x, t.y + t.head, t.z, sx, sy)) {
++                    lock_arrow_ = true, lock_x_ = -1, lock_sx_ = sx, lock_sy_ = sy;  // (DS pixels: drawn as the prompt's)
++                }
++            } else {
++                ph::freecam::set_lock(false);
++                lock_arrow_ = false;
++            }
++        }
+         if (!s_.europe) {
+             const auto peek = [this](uint32_t a) { return rt_->peek32(a); };
+             types_.frame(peek);
+@@ -2462,6 +2500,29 @@ private:
+                                         ntr::prompt::label_key(s_.pad_play.load(), hint_keys.act, single),
+                                         ph::prompt::verb_name(prompt_.verb),
+                                         s_.prompt_style.load(), s_.menu_pictures.bubble, prompt_bubble_);
++            // Targeting (ph_target.hpp): Wind Waker's red arrow over the target, bobbing and turning while it is held.
++            lock_tick_++;
++            if (lock_on_ && lock_arrow_) {
++                float X, Y;
++                if (lock_x_ >= 0) {
++                    X = v.bottom.x + lock_x_ * v.bottom.w, Y = v.bottom.y + lock_y_ * v.bottom.h;
++                } else {
++                    const float px = v.bottom.w / (256.0f + 2.0f * float(bot_extra)), py = v.bottom.h / 192.0f;
++                    X = v.bottom.x + (lock_sx_ + float(bot_extra)) * px, Y = v.bottom.y + lock_sy_ * py;
++                }
++                const float tk = float(lock_tick_ % 100000);
++                const float size = std::max(10.0f * ui, v.bottom.h * 0.04f);
++                const float bob = std::sin(tk * 0.12f) * size * 0.18f;
++                const float turn = std::cos(tk * 0.07f);  // (its spin: seen edge on, then its back)
++                const float hw = size * 0.55f * std::max(0.12f, std::fabs(turn)), line = std::max(1.5f, size * 0.12f);
++                const float tip = Y - size * 0.25f + bob, top = tip - size;  // (the point down at the target)
++                X = std::clamp(X, v.bottom.x + size, v.bottom.x + v.bottom.w - size);
++                const uint32_t face = turn >= 0 ? 0xFFF0281Eu : 0xFFB0140Eu;
++                gl_->triangle(X - hw - line, top - line * 0.6f, X + hw + line, top - line * 0.6f, X, tip + line * 1.4f, 0xE0300806u);
++                gl_->triangle(X - hw, top, X + hw, top, X, tip, face);
++                gl_->triangle(X - hw * 0.45f, top + size * 0.12f, X + hw * 0.1f, top + size * 0.12f, X - hw * 0.08f,
++                              top + size * 0.55f, turn >= 0 ? 0x90FFB0A0u : 0x60FF7060u);  // (a glint)
++            }
+             // The drawing panel (the Mercay number sign's; touch-screen mode 54) with the controller's pointer up:
+             // what its buttons do, along the top of the touch screen.
+             if (draw_panel_ && s_.pointer_shown.load()) {
+@@ -2998,6 +3059,12 @@ private:
+     ntr::ItemHold hold_;  // (the Item hold setting's Toggle)
+     bool free_cam_steer_last_ = false;  // (last frame: the free camera steered: the left trigger recentres it)
+     bool lt_down_ = false;              // (the left trigger pulled)
++    bool lt_pull_ = false, lt_recenter_ = false;  // (pulled this frame; and where a recentre could be)
++    ph::target::Lock lock_;             // Wind Waker style targeting (ph_target.hpp)
++    bool lock_on_ = false, lock_arrow_ = false;
++    float lock_x_ = 0, lock_y_ = 0;     // (the arrow: our picture's 0-1; lock_x_ < 0: DS pixels lock_sx_, lock_sy_)
++    float lock_sx_ = 0, lock_sy_ = 0;
++    uint64_t lock_tick_ = 0;            // (frames drawn: the arrow's bob and turn)
+     ntr::AimHud aim_hud_;
+     bool aim_active_ = false;
+     std::string aim_debug_;  // (the PH_PAD_DEBUG line last written)
+diff --git a/games/ph/frontend/src/ph_freecam.cpp b/games/ph/frontend/src/ph_freecam.cpp
+index adebc77e..4a42fd0c 100644
+--- a/games/ph/frontend/src/ph_freecam.cpp
++++ b/games/ph/frontend/src/ph_freecam.cpp
+@@ -223,6 +223,23 @@ void set_cutscene(bool on, float stick_x) {
+     g_cut_yaw = wrap_pi(g_cut_yaw - stick_x * 0.035f);
+ }
+ bool enabled() { return g_enabled; }
++// Targeting (ph_target.hpp): the locked target's feet and arrow height, and the arrow's place in the picture.
++struct LockState {
++    bool on = false;
++    float at[3] = {}, head = 0;
++    bool arrow = false;
++    float ax = 0, ay = 0;
++};
++LockState g_lock;
++void set_lock(bool on, float x, float y, float z, float head) {
++    g_lock.on = on, g_lock.at[0] = x, g_lock.at[1] = y, g_lock.at[2] = z, g_lock.head = head;
++    if (!on) g_lock.arrow = false;
++}
++bool lock_arrow(float& x, float& y) {
++    if (!g_lock.on || !g_lock.arrow) return false;
++    x = g_lock.ax, y = g_lock.ay;
++    return true;
++}
+ float applied_yaw() { return g_enabled ? g_applied : 0.0f; }
+ void view_fix_off() {
+     if (ph_view_fix_on) ph_view_fix_on = 0, ph_view_fix_ver++;
+@@ -308,6 +325,7 @@ extern "C" void ph_camera_update(NtrCpu* c, const uint32_t* args) {
+     const Peek peek = [c](uint32_t a) { return ntr_rd32(c, a); };
+     if (cam != active_camera(peek)) return;
+     g_applied = 0, g_swung.cam = 0, g_moved.cam = 0;
++    g_lock.arrow = false;
+     if (fc.weight() < 0.002f) return view_fix_off();
+     // only the controllers that ran in play (a scene that hands the camera to another, a cutscene's, is left as the
+     // game frames it)
+@@ -347,13 +365,26 @@ extern "C" void ph_camera_update(NtrCpu* c, const uint32_t* args) {
+     // indoors and in dungeons the same camera as outdoors (Dillon 2026-12-21); PH_FREECAM_INDOOR=high: the old, higher one
+     const bool high_in = enclosed && g_indoor_high;
+     if (ww && high_in) fc.clamp_yaw(kWwYawIn);
+-    if (ww && fc.weight() > 0.5f && !g_talk) {
++    // Targeting (ph_target.hpp, Wind Waker's L held): the camera eases round behind Link to face his target, and looks
++    // a little way toward it so both are in the picture (Link nearer the bottom, as Wind Waker frames a fight).
++    float aim[3] = {link[0], link[1], link[2]};
++    const bool locked = ww && g_lock.on && !g_talk && fc.weight() > 0.5f;
++    if (locked) {
++        const float d[3] = {p[0] - l[0], p[1] - l[1], p[2] - l[2]};
++        const float tx = g_lock.at[0] - link[0], tz = g_lock.at[2] - link[2], td = std::sqrt(tx * tx + tz * tz);
++        if (td > 0.3f) {  // (on top of him: the camera stays where it is)
++            fc.lock_toward(wrap_pi(std::atan2(-tx, -tz) - std::atan2(d[0], d[2])));
++            const float k = std::fmin(0.4f * td, kLockLead) / td;  // (toward it, kLockLead units at most)
++            aim[0] += tx * k, aim[2] += tz * k;
++            aim[1] += std::clamp(g_lock.at[1] - link[1], -1.5f, 1.5f) * 0.4f;
++        }
++    } else if (ww && fc.weight() > 0.5f && !g_talk) {
+         const float d[3] = {p[0] - l[0], p[1] - l[1], p[2] - l[2]};
+         fc.follow(link, std::atan2(d[0], d[2]), std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]));
+     }
+     const float yaw = fc.yaw() * fc.weight();
+     // (the Wind Waker style eases in from the game's own view as the orbit does: its lowering weighed in)
+-    const bool ok = ww ? orbit_ww(p, l, link, yaw, fc.height(), np, m, high_in)
++    const bool ok = ww ? orbit_ww(p, l, aim, yaw, fc.height(), np, m, high_in)
+                        : orbit(p, l, yaw, fc.height() * fc.weight(), np, m);
+     {  // (a line in the log every few seconds, to tune the Wind Waker style by: PH_FREECAM_LOG=0 turns it off)
+         static int tick = 0;
+@@ -605,6 +636,11 @@ extern "C" void ph_camera_update(NtrCpu* c, const uint32_t* args) {
+                 }
+             }
+         }
++        {  // the arrow over the locked target, in our picture (drawn by main.cpp)
++            const float over[3] = {g_lock.at[0], g_lock.at[1] + g_lock.head, g_lock.at[2]};
++            g_lock.arrow = g_lock.on && ph_last_proj[11] != 0 && on_screen(over, m, ph_last_proj, g_lock.ax, g_lock.ay) &&
++                           g_lock.ax > -0.05f && g_lock.ax < 1.05f && g_lock.ay > -0.05f && g_lock.ay < 1.05f;
++        }
+         if (ph_last_proj[11] != 0 && on_screen(mid, m, ph_last_proj, fx, fy))
+             ntr_focus_override[0] = std::clamp(fx, 0.05f, 0.95f), ntr_focus_override[1] = std::clamp(fy, 0.05f, 0.95f),
+             ntr_focus_override[2] = 1;
+diff --git a/games/ph/frontend/src/ph_freecam.hpp b/games/ph/frontend/src/ph_freecam.hpp
+index 9fc30458..5c28555f 100644
+--- a/games/ph/frontend/src/ph_freecam.hpp
++++ b/games/ph/frontend/src/ph_freecam.hpp
+@@ -82,6 +82,7 @@ constexpr float kWwFovY = 30.0f;
+ constexpr float kWwPitchIn = 38.0f, kWwPitchInLow = 30.0f, kWwPitchInHigh = 50.0f, kWwDistIn = 0.55f, kWwYawIn = 3.2f;  // (turns: all the way round, Dillon 2026-12-20)
+ constexpr float kWwFovYIn = 24.0f, kWwDistMinIn = 8.0f;  // (a narrower view there, showing less past the rooms)
+ constexpr float kWwWallLeast = 3.4f, kWwWallLeastIn = 4.6f;  // (units: the nearest a wall brings the camera to Link's middle)
++constexpr float kLockLead = 3.0f;  // (targeting: the most the camera looks past Link toward his target, units)
+ constexpr float kWwLinkMid = 0.6f, kWwLinkHead = 1.3f;  // (Link's middle above his feet, units: where the depth of field and the fade aim)
+ // The follow: frames of a still right stick before it starts, the most it turns a frame (radians), and the walk (times
+ // the game's distance a frame) it turns that fast at. Walking toward the camera (more than this off Link's back,
+@@ -146,6 +147,12 @@ public:
+     void follow(const float l[3], float psi0, float n);
+     // L (Wind Waker's): round behind Link, the way he faces (he last walked), over the next few camera updates.
+     void recenter() { recenter_ = kRecenterSteps; }
++    // Targeting (ph_target.hpp): the turn eased toward `want` (radians, as yaw()), the camera behind Link facing his
++    // target; the follow and a recentre wait meanwhile.
++    void lock_toward(float want) {
++        yaw_ = wrap_pi(yaw_ + wrap_pi(want - yaw_) * kLockRate);
++        still_ = 0, recenter_ = 0;
++    }
+     float weight() const { return w_; }
+     float yaw() const { return yaw_; }
+     // (indoors: the turn kept within `lim` radians either way, so the stick does not wind it up past what shows)
+@@ -167,6 +174,7 @@ private:
+     bool have_l_ = false;
+     float last_l_[2] = {};          // the look-at point's x, z at the last follow
+     static constexpr int kRecenterSteps = 14;
++    static constexpr float kLockRate = 0.16f;  // (of the way round a camera update, locked on)
+     int recenter_ = 0;              // camera updates left of an L recentre
+     bool have_heading_ = false;
+     float heading_ = 0;             // the way Link last walked (radians, atan2 of x, z)
+@@ -356,6 +364,11 @@ void set_away(bool away);
+ // A cutscene in the world (not a conversation): the right stick's x turns its shot round (0 when it ends).
+ void set_cutscene(bool on, float stick_x);
+ bool enabled();
++// Targeting (ph_target.hpp, main.cpp each frame): locked on to the point (x, y, z) (feet; `head` the arrow's height
++// above them) or not. The camera faces it behind Link and frames them both.
++void set_lock(bool on, float x = 0, float y = 0, float z = 0, float head = 0);
++// Where the arrow goes over the locked target in the free camera's picture (x, y 0-1, y down); false when not shown.
++bool lock_arrow(float& x, float& y);
+ // The turn the game's view has now (radians; 0: the game's own view): what the hook last put on the active camera.
+ float applied_yaw();
+ 
+diff --git a/games/ph/frontend/src/ph_target.cpp b/games/ph/frontend/src/ph_target.cpp
+new file mode 100644
+index 00000000..75a104fd
+--- /dev/null
++++ b/games/ph/frontend/src/ph_target.cpp
+@@ -0,0 +1,91 @@
++// Wind Waker style targeting (ph_target.hpp).
++#include "ph_target.hpp"
++
++#include <cmath>
++#include <cstring>
++
++namespace ph::target {
++
++namespace {
++constexpr uint32_t kActorManager = 0x027E0FE4;  // -> +0 the count (u16), +0x10 the table (ph_prompt.hpp)
++bool in_ram(uint32_t a) { return a >= 0x02000000u && a < 0x02400000u; }
++float q12(uint32_t v) { return float(int32_t(v)) / 4096.0f; }
++uint32_t byte_at(const Peek& peek, uint32_t a) { return (peek(a & ~3u) >> (8 * (a & 3))) & 0xFF; }
++uint32_t half_at(const Peek& peek, uint32_t a) { return (peek(a & ~3u) >> (8 * (a & 2))) & 0xFFFF; }
++
++bool skip_type(uint32_t t) {  // Link himself and the fairies that follow him (as the prompt's)
++    static const char* const kSkip[] = {"NAVI", "FCNV", "WSNV", "PLYR"};
++    const char s[5] = {char(t >> 24), char(t >> 16), char(t >> 8), char(t), 0};
++    for (const char* k : kSkip)
++        if (std::strcmp(s, k) == 0) return true;
++    return false;
++}
++
++// An actor that can be a target: alive, shown, with a hit cylinder, an enemy (2) or someone to talk to (5).
++bool candidate(const Peek& peek, uint32_t a, bool& enemy, float& head) {
++    if (!in_ram(a) || !byte_at(peek, a + 0x118) || !byte_at(peek, a + 0x11A) || peek(a + 0x88) == 0) return false;
++    if (skip_type(peek(a + 4))) return false;
++    const uint32_t cat = peek(a + 0x12C);
++    if (cat != 2 && cat != 5) return false;
++    enemy = cat == 2, head = enemy ? 1.6f : 2.0f;
++    return true;
++}
++
++Target read(const Peek& peek, uint32_t a, bool enemy, float head) {
++    Target t;
++    t.on = true, t.enemy = enemy, t.actor = a, t.head = head;
++    t.x = q12(peek(a + 0x48)), t.y = q12(peek(a + 0x4C)), t.z = q12(peek(a + 0x50));
++    return t;
++}
++}  // namespace
++
++Target pick(const Peek& peek, float px, float py, float pz, float dx, float dz, uint32_t skip) {
++    Target best;
++    float best_s = 1e9f;
++    const uint32_t am = peek(kActorManager);
++    if (!in_ram(am)) return best;
++    const uint32_t n = half_at(peek, am), tab = peek(am + 0x10);
++    for (uint32_t i = 0; in_ram(tab) && i < n && i < 512; i++) {
++        const uint32_t a = peek(tab + 4 * i);
++        bool enemy = false;
++        float head = 0;
++        if (a == skip || !candidate(peek, a, enemy, head)) continue;
++        const Target t = read(peek, a, enemy, head);
++        if (std::fabs(t.y - py) > kFloor) continue;
++        const float ox = t.x - px, oz = t.z - pz, d = std::sqrt(ox * ox + oz * oz);
++        if (d > kRange) continue;
++        const float cosang = d > 0.01f ? (ox * dx + oz * dz) / d : 1;
++        if (cosang < -0.2f && d > 2.5f) continue;  // (well behind him: not unless close by)
++        float s = d * (2.0f - cosang);              // (ahead and near first)
++        if (!enemy) s += 4.0f;                      // (an enemy before someone to talk to)
++        if (s < best_s) best_s = s, best = t;
++    }
++    return best;
++}
++
++const Target& Lock::step(const Peek& peek, bool held, bool pressed, float px, float py, float pz, float dx, float dz) {
++    if (!held) return reset(), t_;
++    if (pressed || !t_.on) {
++        if (!pressed) return t_;  // (held on after the lock was lost: nothing until pulled again)
++        t_ = pick(peek, px, py, pz, dx, dz);
++        id_ = t_.on ? peek(t_.actor + 8) : 0;
++        return t_;
++    }
++    // held: the same actor while it lives and stays in reach
++    bool enemy = false;
++    float head = 0;
++    const uint32_t a = t_.actor;
++    if (candidate(peek, a, enemy, head) && peek(a + 8) == id_) {
++        const Target t = read(peek, a, enemy, head);
++        const float ox = t.x - px, oz = t.z - pz;
++        if (ox * ox + oz * oz <= kLoseRange * kLoseRange && std::fabs(t.y - py) <= kFloor + 1) return t_ = t;
++    }
++    // lost (defeated, or out of reach): an enemy's lock goes on to the next enemy near by, as Wind Waker's does
++    const bool was_enemy = t_.enemy;
++    t_ = was_enemy ? pick(peek, px, py, pz, dx, dz, a) : Target{};
++    if (t_.on && !t_.enemy) t_ = {};
++    id_ = t_.on ? peek(t_.actor + 8) : 0;
++    return t_;
++}
++
++}  // namespace ph::target
+diff --git a/games/ph/frontend/src/ph_target.hpp b/games/ph/frontend/src/ph_target.hpp
+new file mode 100644
+index 00000000..87460f7d
+--- /dev/null
++++ b/games/ph/frontend/src/ph_target.hpp
+@@ -0,0 +1,51 @@
++// Wind Waker style targeting (Dillon 2026-12-22): hold the left trigger (LT / L2) with the free camera on and Link
++// locks on to the enemy or person nearest in front of him; a red arrow bobs over the target and the camera swings round
++// behind Link to face it, framing them both, for as long as the trigger is held. With nothing to lock on to, the pull
++// recentres the camera behind Link as before (Wind Waker's L does both).
++//
++// The candidates are the action prompt's (ph_prompt.cpp): actors alive and shown, with a hit cylinder, by the category
++// the game gives them at +0x12C (2 an enemy, 5 someone to talk to). Enemies come first, then the nearest ahead of Link.
++// The lock holds while the target lives (+0x118, and its id at +8 is the one locked) and stays within kLoseRange; an
++// enemy that dies hands the lock to the next one in reach, as Wind Waker's does.
++//
++// Pure: the game's memory through `peek` (tests/test_target.cpp).
++#pragma once
++
++#include <cstdint>
++#include <functional>
++
++namespace ph::target {
++
++using Peek = std::function<uint32_t(uint32_t)>;
++
++constexpr float kRange = 11.0f;      // (units: how far a target can be picked; a unit is about Link's height)
++constexpr float kLoseRange = 15.0f;  // (and how far it is held)
++constexpr float kFloor = 3.0f;       // (units up or down: not on another floor)
++
++struct Target {
++    bool on = false;
++    bool enemy = false;
++    uint32_t actor = 0;  // (its address)
++    float x = 0, y = 0, z = 0;  // its feet
++    float head = 1.5f;          // the arrow's height above them
++};
++
++// The best one to lock on to from Link's feet (px, py, pz), facing (dx, dz) (unit), or none. `skip`: an actor not to
++// pick (the one just lost).
++Target pick(const Peek& peek, float px, float py, float pz, float dx, float dz, uint32_t skip = 0);
++
++class Lock {
++public:
++    // Once a frame of plain play. `held`: the trigger; `pressed`: pulled this frame. Link's feet and facing as pick's.
++    // Returns the target while locked (on false: none, so a pull with none recentres).
++    const Target& step(const Peek& peek, bool held, bool pressed, float px, float py, float pz, float dx, float dz);
++    const Target& target() const { return t_; }
++    bool locked() const { return t_.on; }
++    void reset() { t_ = {}, id_ = 0; }
++
++private:
++    Target t_;
++    uint32_t id_ = 0;  // (the locked actor's id, +8)
++};
++
++}  // namespace ph::target
+diff --git a/games/ph/tests/CMakeLists.txt b/games/ph/tests/CMakeLists.txt
+index 1d31e1f0..ee025944 100644
+--- a/games/ph/tests/CMakeLists.txt
++++ b/games/ph/tests/CMakeLists.txt
+@@ -237,3 +237,8 @@ add_test(NAME prompt COMMAND test_prompt)
+ add_executable(test_rub test_rub.cpp)
+ target_include_directories(test_rub PRIVATE ${NTR_GAME_DIR}/frontend/src ${NTR_ENGINE_DIR}/frontend/src)
+ add_test(NAME rub COMMAND test_rub)
++
++# Wind Waker style targeting (frontend/src/ph_target.hpp): a made-up actor table, and the camera's turn toward it.
++add_executable(test_target test_target.cpp ${NTR_GAME_DIR}/frontend/src/ph_target.cpp)
++target_include_directories(test_target PRIVATE ${NTR_GAME_DIR}/frontend/src)
++add_test(NAME target COMMAND test_target)
+diff --git a/games/ph/tests/test_target.cpp b/games/ph/tests/test_target.cpp
+new file mode 100644
+index 00000000..c4e0a41b
+--- /dev/null
++++ b/games/ph/tests/test_target.cpp
+@@ -0,0 +1,99 @@
++// Wind Waker style targeting (frontend/src/ph_target.hpp): a made-up actor table. No game data.
++#include <cmath>
++#include <cstdio>
++#include <map>
++
++#include "ph_freecam.hpp"
++#include "ph_target.hpp"
++
++static int failures = 0;
++#define CHECK(cond)                                                                       \
++    do {                                                                                  \
++        if (!(cond)) {                                                                    \
++            std::fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond); \
++            failures++;                                                                   \
++        }                                                                                 \
++    } while (0)
++
++using namespace ph;
++
++struct Mem {
++    std::map<uint32_t, uint32_t> w;
++    uint32_t next = 0x02100000, count = 0;
++    static constexpr uint32_t kTab = 0x02200000, kMgr = 0x02210000;
++    Mem() { w[0x027E0FE4] = kMgr, w[kMgr + 0x10] = kTab; }
++    uint32_t peek(uint32_t a) const { auto i = w.find(a); return i == w.end() ? 0 : i->second; }
++    static uint32_t q(float v) { return uint32_t(int32_t(std::lround(v * 4096))); }
++    // an actor: category (2 enemy, 5 person), at x, y, z
++    uint32_t add(uint32_t cat, float x, float y, float z, uint32_t type = 0x4F424A31u) {
++        const uint32_t a = next;
++        next += 0x200;
++        w[a + 4] = type, w[a + 8] = 1000 + count, w[a + 0x118] = 1 | (1 << 16);  // (alive +0x118, shown +0x11A)
++        w[a + 0x88] = 1, w[a + 0x12C] = cat;
++        w[a + 0x48] = q(x), w[a + 0x4C] = q(y), w[a + 0x50] = q(z);
++        w[kTab + 4 * count++] = a;
++        w[kMgr] = count;
++        return a;
++    }
++    target::Peek peeker() const { return [this](uint32_t a) { return peek(a); }; }
++};
++
++int main() {
++    {  // nothing near: no target
++        Mem m;
++        m.add(2, 30, 0, 0);
++        CHECK(!target::pick(m.peeker(), 0, 0, 0, 0, 1).on);
++    }
++    {  // ahead beats behind, an enemy beats a person
++        Mem m;
++        const uint32_t behind = m.add(2, 0, 0, -4);
++        const uint32_t person = m.add(5, 0, 0, 2);
++        const uint32_t ahead = m.add(2, 0.5f, 0, 5);
++        const target::Target t = target::pick(m.peeker(), 0, 0, 0, 0, 1);
++        CHECK(t.on && t.actor == ahead && t.enemy);
++        (void)behind, (void)person;
++    }
++    {  // another floor, an item (category 4), Link's fairy: not targets
++        Mem m;
++        m.add(2, 0, 5, 3);
++        m.add(4, 0, 0, 2);
++        m.add(5, 0, 0, 1, 0x4E415649u);  // 'NAVI'
++        CHECK(!target::pick(m.peeker(), 0, 0, 0, 0, 1).on);
++    }
++    {  // the lock: held on the same one; an enemy defeated hands it to the next; let go, none
++        Mem m;
++        const uint32_t a = m.add(2, 0, 0, 3), b = m.add(2, 2, 0, 6);
++        target::Lock lock;
++        CHECK(lock.step(m.peeker(), true, true, 0, 0, 0, 0, 1).actor == a);
++        m.w[a + 0x50] = Mem::q(4);  // (it moves)
++        const target::Target& t = lock.step(m.peeker(), true, false, 0, 0, 0, 0, 1);
++        CHECK(t.on && t.actor == a && std::fabs(t.z - 4) < 1e-3f);
++        m.w[a + 0x118] = 0;  // (defeated)
++        CHECK(lock.step(m.peeker(), true, false, 0, 0, 0, 0, 1).actor == b);
++        m.w[b + 0x48] = Mem::q(40);  // (gone far off)
++        CHECK(!lock.step(m.peeker(), true, false, 0, 0, 0, 0, 1).on);
++        m.w[b + 0x48] = Mem::q(2);
++        CHECK(!lock.step(m.peeker(), true, false, 0, 0, 0, 0, 1).on);  // (no new lock until pulled again)
++        CHECK(lock.step(m.peeker(), true, true, 0, 0, 0, 0, 1).actor == b);
++        CHECK(!lock.step(m.peeker(), false, false, 0, 0, 0, 0, 1).on);
++    }
++    {  // a person's lock is not passed on
++        Mem m;
++        const uint32_t p = m.add(5, 0, 0, 2);
++        m.add(5, 1, 0, 3);
++        target::Lock lock;
++        CHECK(lock.step(m.peeker(), true, true, 0, 0, 0, 0, 1).actor == p);
++        m.w[p + 0x118] = 0;
++        CHECK(!lock.step(m.peeker(), true, false, 0, 0, 0, 0, 1).on);
++    }
++    {  // the camera eases round behind Link, facing the target
++        freecam::FreeCam fc;
++        for (int i = 0; i < 60; i++) fc.lock_toward(2.0f);
++        CHECK(std::fabs(fc.yaw() - 2.0f) < 0.01f);
++        for (int i = 0; i < 60; i++) fc.lock_toward(-3.0f);  // (the shorter way, across pi)
++        CHECK(std::fabs(freecam::wrap_pi(fc.yaw() + 3.0f)) < 0.01f);
++    }
++    if (failures) std::fprintf(stderr, "%d failure(s)\n", failures);
++    else std::printf("target: all passed\n");
++    return failures ? 1 : 0;
++}
