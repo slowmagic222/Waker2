@@ -1,3 +1,8 @@
+# v82 = your v81 + (Dillon 17:36Z on wwcam28: "the important story scenes arent showing correct angles. which can hurt progression"). Built here, not run:
+- ph_freecam set_in_scene(message||cutscene) / story_hint(): in a scene, when the game camera is on play's controllers (talk 12, field 0, house 9) and its look-at (cam+0x26C) is > 3.5u (kStoryFar) from Link's feet for 5+ updates, g_hint latches until the scene ends -> main.cpp cam_scene = true (weight eases to the game's as for a story cutscene; door rule no longer keeps ours), hook story = g_hint || old rule, talk play-shot substitute skipped. PH_FREECAM_STORYHINT=0 off.
+- L2 (lt_pull_) during a message or cutscene toggles the game camera for the rest of that scene (force_game), as a manual fallback.
+Please test: (1) ordinary talk (CWMN inside0) still ours + stick, no hint (log the look-at distance if it fires); (2) a door walk still ours; (3) any story scene you can reach - Dillon saved at 17:04Z on the Deck, likely near one: copy his newest Deck save state (with his ok) and check the game angle comes in. Then build or tell me.
+
 # wwcam28 = your v81 exactly (built from ww-camera-v81.diff on 1d26c80), bin/PhantomTracks-wwcam28-x86_64.AppImage sha f68f72145d37d08d1b2a1a61e6b98acea2a6cc71ee908a5c30d7daf7d742778f. Copy to the Deck when Dillon asks / it is awake.
 
 # v81 = Mac's version of the 15:58Z batch, built AND tested on the Mac (from v79, instead of the untested v80; both were run side by side here):
