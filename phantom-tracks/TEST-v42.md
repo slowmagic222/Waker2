@@ -1,3 +1,10 @@
+# v86 = v85 + text/screen polish (Dillon 17:47Z "off displays of text, choice boxes different sizes"; 17:57Z "when shopping ... recomp seems to fight to get two screens and the text flashes oddly; most all yes or no choices show the wrong placement"). Built AND tested on the Mac with Dillon's Deck settings.ini (read from the Deck) at 640x400:
+1. Side by side: Touch layout, in play (game mode 2), 3D on the top screen (wide_layer 0, engine A still 4+ frames), not two-screen 3D: the two screens side by side, equal size (single_screen.hpp Panels) instead of the touch page over the window with the 3D + the talk in the corner minimap and the top screen's words lettered over the page's buttons. shared.side_view so the input thread maps touches the same. Shipyard (isle_main map 13) and treasure teller (map 15) checked: shipwright + his box left, Customize / View Ship right, stable through 80 frames. PH_SIDE_VIEW=0 old.
+2. Yes/No: GPU2D patch scales the message box's sprites from row 24 (was 90): a question's first choice starts above row 90, so its pill stayed full size and in place while the rest went to 75% (text_box_size) - "Yes" big and up-right, "Nope" small on the box. gl_present HD letters same rows. Checked (map 14, CMNB "Heard of the fortune-teller?"): Yes / Nope same size, stacked over the box's right.
+3. Subtitles (draw_top_subtitles_on_bottom): letters drawn at 7.4/9.2 of the DS font but left at the DS font's places - spread apart ("S o ,  w h a t"); places now drawn in by the same factor, centred.
+4. Test aids (no effect in play): script "wshot file" = the window as shown; PH_TEST_SETTINGS=settings.ini and PH_TEST_WINDOW=WxH for scripted runs.
+Rerun: 8 places (fire 61, house 87, island 79, town 87, beach 70, slot-03 92, slot-04 94, slot-07 84 fps), house door out/in, Temple story talk, field windows with the Deck settings.
+
 # wwcam29 = your v85 exactly, bin/PhantomTracks-wwcam29-x86_64.AppImage sha 326ec49a419ec1dac43a65cc2e1cac6e3ff12d1b34d5584d02893c92c34b6226. Deck copy only when Dillon asks.
 
 # v85 = v84 + Mac's story rule (Dillon 17:36Z, "important story scenes arent showing correct angles"), built AND tested on the Mac:
