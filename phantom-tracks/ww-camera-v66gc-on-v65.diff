@@ -1,0 +1,282 @@
+diff --git a/engine/third_party/CMakeLists.txt b/engine/third_party/CMakeLists.txt
+index 27a2d56..ae1694b 100644
+--- a/engine/third_party/CMakeLists.txt
++++ b/engine/third_party/CMakeLists.txt
+@@ -244,6 +244,10 @@ ffcc_patch(gpu3d_src GPU3D.cpp "ph_at < 2048)"
+   "ph_at < FfccMaxPolygons)")
+ ffcc_patch(gpu3d_src GPU3D.cpp "ffcc_at < 4096)"
+   "ffcc_at < FfccMaxPolygons * 2)")
++# ph patch (GameCube mode, Dillon 2026-12-22: Link's silhouette through what hides him, a dither right at the lens)
++ffcc_patch(gpu3d_src GPU3D.cpp "if (ph_his) poly->Attr |= (1u << 10);"
++  "if (ph_his) poly->Attr |= (1u << 10);\n            { // (GameCube mode: Link himself, for his silhouette - bit 8: his model's place near him, and the polygon\n              // wholly within his reach, every corner 1.7 units of his middle at most; a house's or a door's model\n              // near him on the way in or out is not him, Mac 2026-12-22)\n                bool ph_mine = ph_his && nverts >= 3;\n                for (int ph_i = 0; ph_i < nverts && ph_mine; ph_i++)\n                {\n                    const float W = (float)clippedvertices[ph_i].Position[3];\n                    const float ex = (float)clippedvertices[ph_i].Position[0] / (float)ph_last_proj[0] - ph_link_eye[0], ey = (float)clippedvertices[ph_i].Position[1] / (float)ph_last_proj[5] - ph_link_eye[1], ez = W / (float)ph_last_proj[11] - ph_link_eye[2];\n                    ph_mine = ex * ex + ey * ey + ez * ez < 1.7f * 1.7f;\n                }\n                if (ph_mine) poly->Attr |= (1u << 8);\n            }")
++# end GameCube mode
+ ffcc_write_patched(gpu3d_src ${CMAKE_CURRENT_BINARY_DIR}/melonds_patched/GPU3D.cpp)
+ 
+ # GPU3D_OpenGL.cpp: with FfccWideExtra set, the 3D texture is (256 + 2 * extra) pixels wide (a widescreen picture; the
+@@ -303,6 +307,14 @@ ffcc_patch(gpu3d_gl_src GPU3D_OpenGL.cpp "        if (poly->WBuffer)    vtxattr
+   "        if (poly->WBuffer)    vtxattr |= (1<<9);\n        if (polyattr & (1<<10)) vtxattr |= (1<<10); // ph patch: kept by the see-through circle (Link, a character)\n        if (polyattr & (1<<9)) vtxattr |= (1<<13); // ph patch: ground, cleared only over the feet line\n")
+ ffcc_patch(gpu3d_gl_src GPU3D_OpenGL.cpp "void GLRenderer3D::UseRenderShader(bool wbuffer)\n"
+   "extern \"C\" float ph_bubble[8]; // ph patch (GPU3D.cpp)\nvoid GLRenderer3D::UseRenderShader(bool wbuffer)\n")
++# ph patch (GameCube mode, Dillon 2026-12-22: Link's silhouette through what hides him, a dither right at the lens)
++ffcc_patch(gpu3d_gl_src GPU3D_OpenGL.cpp "extern \"C\" float ph_bubble[8]; // ph patch (GPU3D.cpp)"
++  "extern \"C\" float ph_bubble[8]; // ph patch (GPU3D.cpp)\nextern \"C\" float ph_lens[4]; extern \"C\" int ph_gc; extern \"C\" unsigned ph_sil_px[2]; // (GameCube mode)")
++ffcc_patch(gpu3d_gl_src GPU3D_OpenGL.cpp "glUniform4f(glGetUniformLocation(RenderShader[flags], \"uPhBubble\"), ph_bubble[0], ph_bubble[1], ph_bubble[2], ph_bubble[3]);"
++  "glUniform4f(glGetUniformLocation(RenderShader[flags], \"uPhBubble\"), ph_gc ? 0.0f : ph_bubble[0], ph_bubble[1], ph_bubble[2], ph_bubble[3]);\n    glUniform4f(glGetUniformLocation(RenderShader[flags], \"uPhLens\"), ph_gc ? ph_lens[0] : 0.0f, ph_lens[1], ph_lens[2], ph_lens[3]);\n    glUniform1i(glGetUniformLocation(RenderShader[flags], \"uPhSil\"), 0);")
++ffcc_patch(gpu3d_gl_src GPU3D_OpenGL.cpp "        i += RenderPolygonBatch(i);\n    }\n\n    // if edge marking is enabled, mark all opaque edges"
++  "        i += RenderPolygonBatch(i);\n    }\n\n    // GameCube mode: Link's silhouette where something nearer than him (by the circle's gap) hides him -\n    // his own polygons drawn again at that fixed depth, passing only where the picture is nearer; no depth, stencil or\n    // attribute written, so nothing else changes\n    if (ph_gc && ph_bubble[0] > 0.5f && ph_bubble[7] < 0.5f) // (ph_bubble[7]: Link fallen in, under the ground)\n    {\n        // (and counted, one frame late so nothing waits: how much of him there is on the picture, and how much of it is\n        // hidden - ph_freecam.cpp raises the camera in a dungeon until he shows)\n        static GLuint ph_q[2][2] = {{0, 0}, {0, 0}};\n        static int ph_qf = 0;\n        static bool ph_qhave[2] = {false, false};\n        if (!ph_q[0][0]) glGenQueries(4, &ph_q[0][0]);\n        const int ph_prev = ph_qf ^ 1;\n        if (ph_qhave[ph_prev])\n        {\n            GLuint ph_av = 0;\n            glGetQueryObjectuiv(ph_q[ph_prev][1], GL_QUERY_RESULT_AVAILABLE, &ph_av);\n            if (ph_av)\n            {\n                glGetQueryObjectuiv(ph_q[ph_prev][0], GL_QUERY_RESULT, &ph_sil_px[0]);\n                glGetQueryObjectuiv(ph_q[ph_prev][1], GL_QUERY_RESULT, &ph_sil_px[1]);\n                ph_qhave[ph_prev] = false;\n            }\n        }\n        GLuint ph_sh = RenderShader[flags];\n        glUniform1i(glGetUniformLocation(ph_sh, \"uPhSil\"), 1);\n        glDepthMask(GL_FALSE);\n        glStencilMask(0);\n        glStencilFunc(GL_ALWAYS, 0, 0);\n        glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);\n        for (int ph_pass = 0; ph_pass < 2; ph_pass++)\n        {\n            glDepthFunc(ph_pass == 0 ? GL_ALWAYS : GL_GREATER);\n            // (drawn only when a fair part of him is hidden, by last frame's count: not a speck where Ciela or a\n            // pot's rim passes in front of him)\n            const bool ph_show = ph_pass == 1 && ph_sil_px[0] > 40 && ph_sil_px[1] * 12u > ph_sil_px[0];\n            glColorMaski(0, ph_show, ph_show, ph_show, ph_show);\n            glBeginQuery(GL_SAMPLES_PASSED, ph_q[ph_qf][ph_pass]);\n            for (int ph_i = 0; ph_i < NumFinalPolys; ph_i++)\n            {\n                RendererPolygon* ph_rp = &PolygonList[ph_i];\n                if (ph_rp->PolyData->IsShadowMask || ph_rp->PolyData->Translucent) continue;\n                if (!(ph_rp->PolyData->Attr & (1u << 8))) continue;\n                RenderSinglePolygon(ph_i);\n            }\n            glEndQuery(GL_SAMPLES_PASSED);\n        }\n        ph_qhave[ph_qf] = true;\n        ph_qf ^= 1;\n        glUniform1i(glGetUniformLocation(ph_sh, \"uPhSil\"), 0);\n        glColorMaski(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);\n        glColorMaski(1, GL_TRUE, GL_TRUE, fogenable, GL_FALSE);\n        glDepthMask(GL_TRUE);\n        glDepthFunc(GL_LESS);\n        glStencilMask(0xFF);\n    }\n    else ph_sil_px[0] = ph_sil_px[1] = 0;\n\n    // if edge marking is enabled, mark all opaque edges")
++# end GameCube mode
+ ffcc_write_patched(gpu3d_gl_src ${CMAKE_CURRENT_BINARY_DIR}/melonds_patched/GPU3D_OpenGL.cpp)
+ 
+ # GPU_OpenGL.cpp: with FfccWideExtra set, the final output (both screens' layers) is (256 + 2 * extra) pixels wide: engine
+@@ -971,6 +983,12 @@ ffcc_patch(shader_3DRenderFS 3DRenderFS.glsl "uniform int uRenderMode; // 0=opaq
+   "uniform int uRenderMode; // 0=opaque 1=translucent 2=shadowmask\nuniform vec4 uPhBubble; // ph patch\nuniform vec3 uPhBubbleZ;\n")
+ ffcc_patch(shader_3DRenderFS 3DRenderFS.glsl "void main()\n{\n    if (uRenderMode == 2)\n"
+   "void main()\n{\n    if (uPhBubble.x > 0.5) // ph patch: the see-through circle\n    {\n        vec2 ph_p = gl_FragCoord.xy / uScreenSize;\n        vec2 ph_d = ph_p - uPhBubble.yz;\n        ph_d.x *= uScreenSize.x / uScreenSize.y;\n        float ph_r = length(ph_d) / uPhBubble.w;\n#ifdef WBuffer\n        bool ph_near = fZ < uPhBubbleZ.y;\n#else\n        bool ph_near = gl_FragCoord.z < uPhBubbleZ.x;\n#endif\n        if (ph_r < 1.0 && ph_near && (fPolygonAttr.x & 0x400) == 0 && ((fPolygonAttr.x & 0x2000) == 0 || ph_p.y < uPhBubbleZ.z))\n        {\n            int ph_ix = int(mod(gl_FragCoord.x, 4.0)), ph_iy = int(mod(gl_FragCoord.y, 4.0));\n            int ph_b = (ph_iy == 0) ? ((ph_ix == 0) ? 0 : (ph_ix == 1) ? 8 : (ph_ix == 2) ? 2 : 10) : (ph_iy == 1) ? ((ph_ix == 0) ? 12 : (ph_ix == 1) ? 4 : (ph_ix == 2) ? 14 : 6) : (ph_iy == 2) ? ((ph_ix == 0) ? 3 : (ph_ix == 1) ? 11 : (ph_ix == 2) ? 1 : 9) : ((ph_ix == 0) ? 15 : (ph_ix == 1) ? 7 : (ph_ix == 2) ? 13 : 5);\n            float ph_t = clamp((1.0 - ph_r) / 0.2, 0.0, 1.0);\n            if (ph_t * 16.0 > float(ph_b) + 0.5) discard;\n        }\n    }\n    if (uRenderMode == 2)\n")
++# ph patch (GameCube mode, Dillon 2026-12-22: Link's silhouette through what hides him, a dither right at the lens)
++ffcc_patch(shader_3DRenderFS 3DRenderFS.glsl "uniform vec3 uPhBubbleZ;"
++  "uniform vec3 uPhBubbleZ;\nuniform vec4 uPhLens; // GameCube mode: near-lens dither (z0, z1, w0, w1)\nuniform int uPhSil; // GameCube mode: drawing Link's silhouette")
++ffcc_patch(shader_3DRenderFS 3DRenderFS.glsl "void main()\n{\n    if (uPhBubble.x > 0.5) // ph patch: the see-through circle"
++  "void main()\n{\n    if (uPhSil == 1) // GameCube mode: Link's silhouette, a flat colour at the circle's depth (in front of what hides him)\n    {\n        oColor = vec4(0.11, 0.20, 0.47, 1.0);\n        oAttr = vec4(0.0, 0.0, 0.0, 1.0);\n#ifdef WBuffer\n        gl_FragDepth = uPhBubbleZ.y;\n#else\n        gl_FragDepth = uPhBubbleZ.x;\n#endif\n        return;\n    }\n    if (uPhLens.x > 0.0 && (fPolygonAttr.x & 0x400) == 0 && (fPolygonAttr.x & 0x2000) == 0) // GameCube mode: right at the lens, dithered out\n    {\n#ifdef WBuffer\n        float ph_lt = (fZ - uPhLens.z) / max(uPhLens.w - uPhLens.z, 1e-9);\n#else\n        float ph_lt = (gl_FragCoord.z - uPhLens.x) / max(uPhLens.y - uPhLens.x, 1e-9);\n#endif\n        if (ph_lt < 1.0)\n        {\n            int ph_ix = int(mod(gl_FragCoord.x, 4.0)), ph_iy = int(mod(gl_FragCoord.y, 4.0));\n            int ph_b = (ph_iy == 0) ? ((ph_ix == 0) ? 0 : (ph_ix == 1) ? 8 : (ph_ix == 2) ? 2 : 10) : (ph_iy == 1) ? ((ph_ix == 0) ? 12 : (ph_ix == 1) ? 4 : (ph_ix == 2) ? 14 : 6) : (ph_iy == 2) ? ((ph_ix == 0) ? 3 : (ph_ix == 1) ? 11 : (ph_ix == 2) ? 1 : 9) : ((ph_ix == 0) ? 15 : (ph_ix == 1) ? 7 : (ph_ix == 2) ? 13 : 5);\n            if (clamp(1.0 - ph_lt, 0.0, 1.0) * 16.0 > float(ph_b) + 0.5) discard;\n        }\n    }\n    if (uPhBubble.x > 0.5) // ph patch: the see-through circle")
++# end GameCube mode
+ ffcc_write_patched(shader_3DRenderFS ${CMAKE_CURRENT_BINARY_DIR}/melonds_patched/OpenGL_shaders/3DRenderFS.glsl)
+ # 3DRenderVS: the DS's "depth equal" test (polygon attribute bit 14) passes within a margin (0x200 in Z-buffer mode, 0xFF
+ # in W-buffer mode); melonDS's OpenGL renderer uses plain GL_LEQUAL ("TODO: proper 'equal' depth test!" in
+diff --git a/engine/third_party/ph_upright.inc b/engine/third_party/ph_upright.inc
+index 6977f1e..9ab9953 100644
+--- a/engine/third_party/ph_upright.inc
++++ b/engine/third_party/ph_upright.inc
+@@ -4,6 +4,7 @@
+ // kPhUpMaxPolys polygons last frame at that place: so not a house, a rock or a fence drawn unrotated too) is stood
+ // upright instead and turned to face the free camera about the vertical: its mesh taken as the DS showed it (the game's
+ // view, screen-aligned) and set in the world facing our camera's way (ph_up_s, ph_up_c: its back's direction).
++extern "C" { float ph_lens[4] = {0}; int ph_gc = 0; unsigned ph_sil_px[2] = {0, 0}; } // (GameCube mode: the near-lens dither's depths, and whether it is on - ph_freecam.cpp sets them)
+ extern "C" { float ph_bubble[8] = {0}; float ph_link_game[3] = {0, 0, -1e9f}; } // (the see-through circle round Link: ph_freecam.cpp sets it, the OpenGL renderer draws by it)
+ extern "C" { int ph_cutaway = 1; float ph_up_eye[3] = {0, 1, 0}, ph_link_eye[3] = {0, 0, -1e9f}; unsigned ph_cut_count = 0; int ph_upright = 0; s32 ph_game_view[12] = {0x1000, 0, 0, 0, 0x1000, 0, 0, 0, 0x1000, 0, 0, 0}; float ph_up_s = 0, ph_up_c = 1; unsigned ph_up_count = 0; }
+ namespace {
+diff --git a/games/ph/frontend/src/ph_freecam.cpp b/games/ph/frontend/src/ph_freecam.cpp
+index 1a75dbe..9183340 100644
+--- a/games/ph/frontend/src/ph_freecam.cpp
++++ b/games/ph/frontend/src/ph_freecam.cpp
+@@ -30,7 +30,7 @@ extern int ph_cutaway;  // (GPU3D patch: indoors the near walls cut away)
+ extern float ph_up_eye[3], ph_link_eye[3];
+ extern int ph_hide_menu_button;  // (GPU2D patch: the Menu button's picture hidden while the free camera is on)
+ extern float ntr_focus_override[3];
+-extern float ph_bubble[8], ph_link_game[3];  // (ph_link_game: Link's middle in the game's own view, for the circle's keep test)  // (the see-through circle, GPU3D_OpenGL patch: on, centre x, y, radius - fractions of the picture's height - and Link's depth as the Z- and W-buffer have it)
++extern float ph_bubble[8], ph_link_game[3]; extern float ph_lens[4]; extern int ph_gc; extern unsigned ph_sil_px[2];  // (ph_link_game: Link's middle in the game's own view, for the circle's keep test)  // (the see-through circle, GPU3D_OpenGL patch: on, centre x, y, radius - fractions of the picture's height - and Link's depth as the Z- and W-buffer have it)
+ extern float ntr_dof_scale;  // the depth of field's strength (engine/runtime/src/gl_cinema.cpp)
+ extern float ntr_sky[3];  // the sky behind the 3D (engine/runtime/src/gl_cinema.cpp)  // the depth of field's point in focus (engine/runtime/src/gl_cinema.cpp)
+ }
+@@ -51,12 +51,18 @@ bool g_fade_outdoors = false;  // (PH_FREECAM_FADE=all: outdoors too; Dillon 202
+ bool g_walls = true;  // (PH_FREECAM_WALLS=0: the camera goes through walls)
+ float g_wall_t = 1.0f;  // (how far out the camera is, of its distance: in at once at a wall, out again slowly)
+ unsigned g_wall_hits = 0;
++float g_lift = 0.0f;
++int g_under = 0;  // (for the log)
++bool g_sunk = false;
++float g_seen_y = 0.0f;  // (Link's feet where he was last seen: GameCube mode)
++float g_vis_lift = 0.0f;  // (radians raised in a dungeon while the picture shows Link mostly hidden: the renderer counts it)
++float g_vis_last[4] = {0, 0, 0, 0};  // (his feet and the camera's turn last frame: it comes down only while either moves)  // (radians the camera is raised by, over the ground between it and Link: eased)
+ bool g_wall_close = false;  // (this frame a wall too near Link to slide in before: the fade instead)
+ 
+ // The game's own sweep of a ball through the map's collision (MapManager::func_01ffbe78, as Link's grab and the bombchu
+ // use it: this, out, to, from, the ball; out +0 where the ball stops). From `from` to `to` in short steps (the game's
+ // own callers step too); the part of the way that is clear, 0 .. 1.
+-float wall_clear(NtrCpu* c, const float from[3], const float to[3], float feet_y) {
++float wall_clear(NtrCpu* c, const float from[3], const float to[3], float feet_y, bool* ground = nullptr) {
+     constexpr uint32_t kSweep = 0x01FFBE78u;
+     const uint32_t mm = ntr_rd32(c, ph::kMapManager);
+     if (!detail::in_ram(mm)) return 1.0f;
+@@ -91,7 +97,12 @@ float wall_clear(NtrCpu* c, const float from[3], const float to[3], float feet_y
+             float nrm[3], nl = 0;
+             for (int k = 0; k < 3; k++) nrm[k] = detail::q12(ntr_rd32(c, out + 0xC + 4 * k)), nl += nrm[k] * nrm[k];
+             nl = std::sqrt(nl);
+-            if (nl > 1e-3f && nrm[1] / nl > 0.6f) continue;
++            if (nl > 1e-3f && nrm[1] / nl > 0.6f) {
++                // (but the caller may want to know of it: the camera low behind a hill or a cliff's top, the ground
++                // between it and Link - Wind Waker's camera goes up and over, Dillon 2026-12-22)
++                if (ground && float(i + 1) / steps * len > 0.9f) *ground = true;
++                continue;
++            }
+         }
+         if (hit) {  // (where the ball stopped, along the way)
+             float h[3], along = 0;
+@@ -99,7 +110,11 @@ float wall_clear(NtrCpu* c, const float from[3], const float to[3], float feet_y
+             along /= len * len;
+             // (not a wall Link stands at, its first stretch: that is the cutaway's; nor a low face, the sea's edge or
+             // a kerb, under his knees)
+-            if (along * len < 0.6f || from[1] + h[1] < feet_y + 0.8f) continue;
++            if (along * len < 0.6f) continue;
++            if (from[1] + h[1] < feet_y + 0.8f) {  // (a cliff's face below him, the camera under its top: over it too)
++                if (ground && along * len > 0.9f) *ground = true;
++                continue;
++            }
+             g_wall_hits++;
+             return std::clamp(std::fmin(along, t1), 0.0f, 1.0f);
+         }
+@@ -294,11 +309,11 @@ extern "C" void ph_camera_update(NtrCpu* c, const uint32_t* args) {
+             const float n = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+             std::fprintf(stderr,
+                          "freecam: style=%s%s ok=%d ctrl=%u w=%.2f yaw=%.0f h=%.2f | game: dist=%.2f down=%.0f look=(%.1f %.1f %.1f)"
+-                         " | link=(%.1f %.1f %.1f)%s | ours: pos=(%.1f %.1f %.1f) link_on_screen=(%.2f %.2f %d) sprites=%u/%u upright=%u polys=%u dropped=%u wall=%.2f/%u faced=%u\n",
++                         " | link=(%.1f %.1f %.1f)%s | ours: pos=(%.1f %.1f %.1f) link_on_screen=(%.2f %.2f %d) sprites=%u/%u upright=%u polys=%u dropped=%u wall=%.2f/%u lift=%.0f/%.0f hid=%u/%u under=%d faced=%u\n",
+                          ww ? "ww" : "ds", ww && render_mode() ? "/render" : "", ok ? 1 : 0, ntr_rd32(c, cam + 0x160), fc.weight(), yaw * 57.2958f,
+                          fc.height(), n, n > 0 ? std::asin(d[1] / n) * 57.2958f : 0.0f, l[0], l[1], l[2], link[0], link[1], link[2],
+                          enclosed ? " in" : "", np[0], np[1],
+-                         np[2], ntr_focus_override[0], ntr_focus_override[1], int(ntr_focus_override[2]), ph_board_count, ph_mtx_count, ph_up_count, ph_poly_peak, ph_poly_dropped, g_wall_t, g_wall_hits, ph_face_count);
++                         np[2], ntr_focus_override[0], ntr_focus_override[1], int(ntr_focus_override[2]), ph_board_count, ph_mtx_count, ph_up_count, ph_poly_peak, ph_poly_dropped, g_wall_t, g_wall_hits, g_lift * 57.2958f, g_vis_lift * 57.2958f, ph_sil_px[1], ph_sil_px[0], g_under, ph_face_count);
+             g_wall_hits = 0, ph_face_count = 0;
+             ph_poly_peak = ph_poly_dropped = 0;
+             ph_board_count = ph_mtx_count = ph_up_count = 0;
+@@ -314,8 +329,58 @@ extern "C" void ph_camera_update(NtrCpu* c, const uint32_t* args) {
+         }
+     }
+     if (!ok) return view_fix_off();
+-    if (enclosed) g_wall_t = 1.0f;
+-    if (ww && g_walls && !enclosed) {  // (indoors and in dungeons the cutaway instead, Dillon 2026-12-21)
++    // (GameCube mode: indoors and in dungeons too, the camera kept out of the walls as Wind Waker's is)
++    const bool collide = ww && g_walls && (!enclosed || ph_gc);
++    const float least = enclosed ? kWwWallLeastIn : kWwWallLeast;  // (indoors the view is narrower: farther, he fits it)
++    if (!collide) g_wall_t = 1.0f, g_lift = 0.0f;
++    if (collide) {  // up and over: the ground between Link and the camera raises its angle until he shows
++        const float from[3] = {link[0], link[1] + kWwLinkHead, link[2]};
++        const float bm = std::sqrt(float(m[2]) * m[2] + float(m[5]) * m[5] + float(m[8]) * m[8]);
++        const float bn = std::sqrt((np[0] - link[0]) * (np[0] - link[0]) + (np[1] - link[1] - kWwLinkMid) * (np[1] - link[1] - kWwLinkMid) + (np[2] - link[2]) * (np[2] - link[2]));
++        if (bm > 1 && bn > 1e-3f) {
++            float aim[3];
++            for (int k = 0; k < 3; k++) aim[k] = np[k] - float(m[2 + 3 * k]) / bm * bn;
++            const float th = std::asin(std::clamp(float(m[5]) / bm, -1.0f, 1.0f)), psi = std::atan2(float(m[2]), float(m[8]));
++            constexpr float kStep = 0.07f, kMost = 0.7f;  // (radians: about 4 degrees a try, 40 at most)
++            float need = 0;
++            for (float dl = 0; dl <= kMost + 1e-4f; dl += kStep) {
++                float tp[3];
++                int32_t tm[12];
++                if (!detail::place(aim, th + dl, psi, bn, tp, tm)) break;
++                bool gr = false;
++                const float cl = wall_clear(c, from, tp, link[1], &gr);
++                // (outdoors walls and buildings not: the camera slides in, or his silhouette shows; indoors a wall too
++                // near him to slide in before - a dungeon's thick wall block - it rises over as well)
++                bool blocked = gr;
++                if (enclosed && cl < 1.0f) {
++                    const float dd = std::sqrt((tp[0] - from[0]) * (tp[0] - from[0]) + (tp[1] - from[1]) * (tp[1] - from[1]) + (tp[2] - from[2]) * (tp[2] - from[2]));
++                    blocked = blocked || cl * dd < least;
++                }
++                need = dl;
++                if (!blocked) break;
++                if (dl + kStep > kMost + 1e-4f) need = 0;  // (too tall to go over at all: left as it is, his silhouette shows)
++            }
++            // (up quickly, down slowly: no bob as he walks over bumps)
++            g_lift += (need - g_lift) * (need > g_lift ? 0.25f : 0.04f);
++            // (in a dungeon, by what is drawn as well: a wall block taller than its collision, the sweep passes over it -
++            // while most of him is hidden it rises, and once he shows it comes down again only as he or the camera moves,
++            // so standing still it holds, no bob)
++            if (enclosed && ph_gc) {
++                const float moved = std::fabs(link[0] - g_vis_last[0]) + std::fabs(link[1] - g_vis_last[1]) + std::fabs(link[2] - g_vis_last[2]) + 4.0f * std::fabs(yaw - g_vis_last[3]);
++                g_vis_last[0] = link[0], g_vis_last[1] = link[1], g_vis_last[2] = link[2], g_vis_last[3] = yaw;
++                const float hid = ph_sil_px[0] > 40 ? float(ph_sil_px[1]) / float(ph_sil_px[0]) : 0.0f;
++                if (hid > 0.35f) g_vis_lift = std::fmin(kMost, g_vis_lift + (hid > 0.6f ? 0.055f : 0.025f));  // (about 3 degrees a frame while he is all but gone)
++                else if (hid < 0.1f && moved > 0.01f) g_vis_lift = std::fmax(0.0f, g_vis_lift - 0.008f);
++            } else g_vis_lift = 0;
++            const float up = std::fmax(g_lift, g_vis_lift);
++            if (up > 0.002f) {
++                float np2[3];
++                int32_t m2[12];
++                if (detail::place(aim, std::fmin(th + up, 1.45f), psi, bn, np2, m2)) std::memcpy(np, np2, sizeof np2), std::memcpy(m, m2, sizeof m2);
++            }
++        }
++    }
++    if (collide) {  // (indoors and in dungeons the cutaway instead, Dillon 2026-12-21; in GameCube mode there too)
+         // (Wind Waker's: a wall or a rock between Link and the camera, and the camera slides in before it)
+         const float at[3] = {link[0], link[1] + kWwLinkMid, link[2]};
+         const float from[3] = {link[0], link[1] + kWwLinkHead, link[2]};  // (from his head: clear of the ground he stands on)
+@@ -323,7 +388,7 @@ extern "C" void ph_camera_update(NtrCpu* c, const uint32_t* args) {
+         {  // (a wall right at Link - he stands in a doorway, the ball starts in it: no pull-in into the planks; the
+            // fade takes it, as before)
+             const float dd = std::sqrt((np[0] - from[0]) * (np[0] - from[0]) + (np[1] - from[1]) * (np[1] - from[1]) + (np[2] - from[2]) * (np[2] - from[2]));
+-            g_wall_close = clear < 1.0f && clear * dd < kWwWallLeast;
++            g_wall_close = clear < 1.0f && clear * dd < least;
+             if (g_wall_close) clear = 1.0f;
+         }
+         const float want = clear >= 1.0f ? 1.0f : std::fmax(0.0f, clear - 0.04f);
+@@ -331,7 +396,7 @@ extern "C" void ph_camera_update(NtrCpu* c, const uint32_t* args) {
+         if (g_wall_t < 0.999f) {
+             float b[3] = {np[0] - at[0], np[1] - at[1], np[2] - at[2]};
+             const float bn = std::sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2]), bh = std::sqrt(b[0] * b[0] + b[2] * b[2]);
+-            const float nn = std::fmax(kWwWallLeast, bn * g_wall_t);
++            const float nn = std::fmax(least, bn * g_wall_t);
+             // (the same point aimed at as the orbit's, along the camera's back: only nearer)
+             if (bn > 1e-3f && bh > 1e-3f) {
+                 float aim[3];
+@@ -413,7 +478,26 @@ extern "C" void ph_camera_update(NtrCpu* c, const uint32_t* args) {
+         // whatever is nearer the camera than a unit before his middle, within a circle his height round him, is not
+         // drawn - dithered at its edge, so nothing half see-through stacks
+         ph_bubble[0] = 0;
+-        ph_cutaway = g_bubble ? 2 : 1;  // (with the circle, indoors only the wall tops over Link's head, seen from above: Ocean King corridors, Mac v58)
++        // GameCube mode (Dillon 2026-12-22, the default; PH_FREECAM_GC=0 the circle instead): nothing in the world is cut or
++        // faded for Link's sake - his silhouette shows through whatever hides him, as Sunshine's does, and only what is
++        // right at the lens is dithered out, as Wind Waker's is
++        static const int gc = std::getenv("PH_FREECAM_GC") ? std::atoi(std::getenv("PH_FREECAM_GC")) : 1;
++        ph_gc = g_bubble && gc ? 1 : 0;
++        ph_cutaway = g_bubble ? 2 : 1;  // (GameCube mode too: the Ocean King temple's thick wall tops over his head, seen from above)
++         // (with the circle, indoors only the wall tops over Link's head, seen from above: Ocean King corridors, Mac v58)
++        // (GameCube mode: Link fallen in - a pit, the sand, under the floor on the game's way back - shows no silhouette:
++        // he went more than a unit below where he was last seen and then was all hidden; it waits till he is up again)
++        bool under = false;
++        if (g_bubble && ph_gc) {
++            const float fy = detail::q12(ntr_rd32(c, kPlayerFeet + 4));
++            const float hid = ph_sil_px[0] > 40 ? float(ph_sil_px[1]) / float(ph_sil_px[0]) : -1.0f;
++            if (g_sunk && fy > g_seen_y - 1.0f) g_sunk = false;
++            if (!g_sunk && hid > 0.9f && fy < g_seen_y - 1.0f) g_sunk = true;
++            if (!g_sunk && hid >= 0 && hid < 0.3f) g_seen_y = fy;
++            under = g_sunk;
++        }
++        g_under = under ? 1 : 0;
++        ph_bubble[7] = under ? 1.0f : 0.0f;  // (the renderer: no silhouette)
+         if (g_bubble) {
+             ph_fade_on = 0;
+             float cx, cy, hx, hy, lx, ly, ft[3];  // (Link himself: in a dungeon the game's look-at point stays at the room's edge)
+@@ -421,7 +505,12 @@ extern "C" void ph_camera_update(NtrCpu* c, const uint32_t* args) {
+             const float mid[3] = {ft[0], ft[1] + 0.9f, ft[2]};  // (his chest: the circle's middle, Mac v58)
+             const float head[3] = {ft[0], ft[1] + kWwLinkHead, ft[2]};
+             const float bl = std::sqrt(float(m[2]) * m[2] + float(m[5]) * m[5] + float(m[8]) * m[8]);
+-            const float near_pt[3] = {mid[0] + m[2] / bl * kBubbleGap, mid[1] + m[5] / bl * kBubbleGap, mid[2] + m[8] / bl * kBubbleGap};
++            // (GameCube mode: the silhouette's depth just past the nearest of him to the camera at its angle - his
++            // body's half width, his cap's tip behind, and his head above his chest - so his own head, seen from
++            // high, never counts as hiding him)
++            const float by = bl > 1 ? std::clamp(float(m[5]) / bl, 0.0f, 1.0f) : 0.0f;
++            const float gap = ph_gc ? 0.55f * std::sqrt(1.0f - by * by) + 0.65f * by + 0.15f : kBubbleGap;
++            const float near_pt[3] = {mid[0] + m[2] / bl * gap, mid[1] + m[5] / bl * gap, mid[2] + m[8] / bl * gap};
+             if (ph_last_proj[11] != 0 && bl > 1 && on_screen(mid, m, ph_last_proj, cx, cy) && on_screen(head, m, ph_last_proj, hx, hy) &&
+                 on_screen(ft, m, ph_last_proj, lx, ly) && ly > hy) {
+                 float e[3];
+@@ -437,6 +526,18 @@ extern "C" void ph_camera_update(NtrCpu* c, const uint32_t* args) {
+                     ph_bubble[0] = 1;
+                 }
+             }
++            // (GameCube mode: the depths 0.7 and 1.8 units ahead of the camera, as the Z- and W-buffer have them - what is nearer
++            // than the second is dithered out, more of it toward the first)
++            if (ph_last_proj[11] != 0) {
++                const float ds[2] = {0.7f, 1.8f};
++                for (int k = 0; k < 2; k++) {
++                    const float ez = -ds[k];
++                    const float cz = (ez * ph_last_proj[10] + ph_last_proj[14]) / float(std::max(1, ph_view_far));
++                    const float cw = ez * ph_last_proj[11] + ph_last_proj[15];
++                    ph_lens[k] = cw > 1 ? std::clamp(((cz / cw) * 16384.0f + 16383.0f) * 512.0f / 16777216.0f, 0.0f, 1.0f) : 0;
++                    ph_lens[2 + k] = std::clamp(cw / 16777216.0f, 0.0f, 1.0f);
++                }
++            }
+         }
+         if (ph_last_proj[11] != 0 && on_screen(mid, m, ph_last_proj, fx, fy))
+             ntr_focus_override[0] = std::clamp(fx, 0.05f, 0.95f), ntr_focus_override[1] = std::clamp(fy, 0.05f, 0.95f),
+diff --git a/games/ph/frontend/src/ph_freecam.hpp b/games/ph/frontend/src/ph_freecam.hpp
+index bceb4a3..d30c81e 100644
+--- a/games/ph/frontend/src/ph_freecam.hpp
++++ b/games/ph/frontend/src/ph_freecam.hpp
+@@ -80,7 +80,7 @@ constexpr float kWwFovY = 30.0f;
+ // all the way round (black past the walls; walls nearer than Link one-sided or faded).
+ constexpr float kWwPitchIn = 38.0f, kWwPitchInLow = 30.0f, kWwPitchInHigh = 50.0f, kWwDistIn = 0.55f, kWwYawIn = 3.2f;  // (turns: all the way round, Dillon 2026-12-20)
+ constexpr float kWwFovYIn = 24.0f, kWwDistMinIn = 8.0f;  // (a narrower view there, showing less past the rooms)
+-constexpr float kWwWallLeast = 3.4f;  // (units: the nearest a wall brings the camera to Link's middle)
++constexpr float kWwWallLeast = 3.4f, kWwWallLeastIn = 4.6f;  // (units: the nearest a wall brings the camera to Link's middle)
+ constexpr float kWwLinkMid = 0.6f, kWwLinkHead = 1.3f;  // (Link's middle above his feet, units: where the depth of field and the fade aim)
+ // The follow: frames of a still right stick before it starts, the most it turns a frame (radians), and the walk (times
+ // the game's distance a frame) it turns that fast at. Walking toward the camera (more than this off Link's back,
