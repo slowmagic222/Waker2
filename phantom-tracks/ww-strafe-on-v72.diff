@@ -1,0 +1,128 @@
+diff --git a/games/ph/frontend/src/main.cpp b/games/ph/frontend/src/main.cpp
+index b1963495..0201a2f8 100644
+--- a/games/ph/frontend/src/main.cpp
++++ b/games/ph/frontend/src/main.cpp
+@@ -1233,6 +1233,20 @@ public:
+                 std::fprintf(stderr, "pad: target %s%s (frame %llu)\n", t.on ? (t.enemy ? "enemy" : "person") : "none",
+                              t.on ? "" : lt_recenter_ ? ", recentre" : "", (unsigned long long)f);
+             lt_pull_ = false;
++            ph::padhooks::set_lock(t.on, t.x, t.z);
++            if (t.on && ph::padhooks::strafe_on()) {
++                // (Link faces the target between frames while he walks or stands, Wind Waker's lock-on: the stick then
++                // sidesteps, ph_pad_move; not while rolling, hurt or busy, where the game's own way stands)
++                const uint32_t cur = peek(ph::prompt::kLinkState), tab = peek(ph::prompt::kLinkStates);
++                const bool moving = cur >= 0x02000000u && cur < 0x02400000u && tab >= 0x02000000u && tab < 0x02400000u &&
++                                    peek(tab) == cur;
++                const float tx = t.x - px, tz = t.z - pz;
++                if (moving && tx * tx + tz * tz > 0.09f) {
++                    const uint32_t a = uint32_t(std::lround(std::atan2(tx, tz) * (65536.0f / 6.2831853f))) & 0xFFFF;
++                    const uint32_t w = ph::prompt::kPlayerAngle & ~3u, sh = 8 * (ph::prompt::kPlayerAngle & 2);
++                    rt_->poke32(w, (peek(w) & ~(0xFFFFu << sh)) | (a << sh));
++                }
++            }
+             if (t.on) {
+                 lock_on_ = true;
+                 ph::freecam::set_lock(true, t.x, t.y, t.z, t.head);
+diff --git a/games/ph/frontend/src/ph_freecam.cpp b/games/ph/frontend/src/ph_freecam.cpp
+index feb2fb6c..a52ed406 100644
+--- a/games/ph/frontend/src/ph_freecam.cpp
++++ b/games/ph/frontend/src/ph_freecam.cpp
+@@ -1,5 +1,6 @@
+ // The free camera (ph_freecam.hpp). Ported from LinkFarore's PH-PC-Recomp (commit 4797c2a), runtime/src/assist.c.
+ #include "ph_freecam.hpp"
++#include "ph_pad_hooks.hpp"
+ 
+ #include <cmath>
+ #include <cstdio>
+@@ -325,6 +326,7 @@ extern "C" void ph_camera_update(NtrCpu* c, const uint32_t* args) {
+     FreeCam& fc = g_state;
+     const uint32_t cam = args[0];
+     if (!g_enabled || !detail::in_ram(cam)) return;
++    if (g_lock.on) ph::padhooks::face_lock(c);  // (targeting: Link faces the target, ph_target.hpp)
+     const Peek peek = [c](uint32_t a) { return ntr_rd32(c, a); };
+     if (cam != active_camera(peek)) return;
+     g_applied = 0, g_swung.cam = 0, g_moved.cam = 0;
+diff --git a/games/ph/frontend/src/ph_pad_hooks.cpp b/games/ph/frontend/src/ph_pad_hooks.cpp
+index aaf04a0f..45709412 100644
+--- a/games/ph/frontend/src/ph_pad_hooks.cpp
++++ b/games/ph/frontend/src/ph_pad_hooks.cpp
+@@ -256,6 +256,35 @@ void set_clean_keys(bool on) { g_clean_keys = on; }
+ void set_adventure_select(bool on) { g_adventure_select = on; }
+ bool take_adventure_select() { return std::exchange(g_adventure_selected, false); }
+ void set_debug(bool on) { g_debug = on; }
++// Targeting (ph_target.hpp): the locked target's x, z (Q12), for the sidestep and the slash's way.
++bool g_lock_on = false;
++int32_t g_lock_x = 0, g_lock_z = 0;
++void set_lock(bool on, float x, float z) {
++    g_lock_on = on, g_lock_x = int32_t(std::lround(x * 4096.0f)), g_lock_z = int32_t(std::lround(z * 4096.0f));
++}
++static bool lock_angle(NtrCpu* c, int& out);
++void face_lock(NtrCpu* c) {
++    int toward = 0;
++    if (!strafe_on() || !lock_angle(c, toward)) return;
++    // (only walking or standing, LinkStateMove: gLinkState is the first of gLinkStates; a roll keeps its own way)
++    const uint32_t cur = ntr_rd32(c, 0x027E0FD0), tab = ntr_rd32(c, 0x027E0FDC);
++    if (cur < 0x02000000u || cur >= 0x02400000u || tab < 0x02000000u || tab >= 0x02400000u || ntr_rd32(c, tab) != cur)
++        return;
++    ntr_wr16(c, kPlayerAngle, uint32_t(toward));
++}
++bool strafe_on() {
++    static const bool on = [] { const char* e = std::getenv("PH_TARGET_STRAFE"); return !(e && *e == '0'); }();
++    return on;
++}
++// The game's angle from Link to the locked target (0 +z, 0x4000 +x); false when not locked or on top of it.
++static bool lock_angle(NtrCpu* c, int& out) {
++    if (!g_lock_on) return false;
++    const double dx = double(g_lock_x) - double(int32_t(ntr_rd32(c, kPlayerPos)));
++    const double dz = double(g_lock_z) - double(int32_t(ntr_rd32(c, kPlayerPos + 8)));
++    if (dx * dx + dz * dz < 0.09 * 4096.0 * 4096.0) return false;
++    out = int(std::lround(std::atan2(dx, dz) * (65536.0 / 6.283185307179586))) & 0xFFFF;
++    return true;
++}
+ bool debug() { return g_debug; }
+ 
+ bool link_on_screen(int& x, int& y) {
+@@ -328,7 +357,16 @@ extern "C" int ph_pad_move(NtrCpu* c) {
+     const uint32_t pc = R(4);
+     const bool walk = (g_held & ntr::KeyY) || (stick && std::hypot(g_stick_x, g_stick_y) < kStickWalk);
+     ntr_wr32(c, pc + kTouchDist, walk ? kWalk : kRun);
+-    ntr_wr16(c, pc + kTouchAngle, uint32_t(angle + camera_angle(c)) & 0xFFFF);
++    // (locked on, Wind Waker's sidestep: up the screen is toward the target, left and right go round it; the game's
++    // own turn has nothing to do, so he goes exactly that way, and after the frame he faces the target again, main.cpp)
++    int toward = 0;
++    if (strafe_on() && lock_angle(c, toward)) {
++        const uint32_t way = uint32_t(angle + toward + 0x8000) & 0xFFFF;
++        ntr_wr16(c, pc + kTouchAngle, way);
++        ntr_wr16(c, kPlayerAngle, way);
++    } else {
++        ntr_wr16(c, pc + kTouchAngle, uint32_t(angle + camera_angle(c)) & 0xFFFF);
++    }
+     int duration = 0;
+     if (gongoron_played(c)) {
+         if (walk || g_frame - g_goron_frame > 3) g_goron_run = -1;  // (or a while since: the stylus, a scene)
+@@ -347,6 +385,8 @@ extern "C" int ph_pad_move(NtrCpu* c) {
+ extern "C" int ph_pad_slash(NtrCpu* c) {
+     if (!g_active || !take(kSlash, ntr::KeyB)) return 0;  // (0: "mov r0, #0", no stroke)
+     const uint32_t kind = (g_held & kDpad) ? 3 : 2;
++    // (locked on: the slash goes at the target, whichever way he was stepping)
++    if (int toward = 0; strafe_on() && lock_angle(c, toward)) ntr_wr16(c, kPlayerAngle, uint32_t(toward));
+     ntr_wr32(c, R(5), kind);  // *pCardinal
+     R(0) = 1;
+     return 1;
+diff --git a/games/ph/frontend/src/ph_pad_hooks.hpp b/games/ph/frontend/src/ph_pad_hooks.hpp
+index ea7930f1..f0befbbe 100644
+--- a/games/ph/frontend/src/ph_pad_hooks.hpp
++++ b/games/ph/frontend/src/ph_pad_hooks.hpp
+@@ -22,6 +22,12 @@ void set_clean_keys(bool on);
+ void set_adventure_select(bool on);
+ bool take_adventure_select();
+ void set_debug(bool on);
++// Targeting (ph_target.hpp), each frame: locked on to (x, z) or not. With Button actions the stick then sidesteps
++// round the target (up the screen toward it) and B's slash goes at it. PH_TARGET_STRAFE=0: off.
++void set_lock(bool on, float x = 0, float z = 0);
++bool strafe_on();
++// After Link's move (the camera's update hook): he faces the locked target while walking or standing.
++void face_lock(::NtrCpu* c);
+ bool debug();        // log A's presses and taps (PH_PAD_DEBUG, or pad-debug.txt in the data folder)
+ // Each frame, before the game runs: the DS buttons the player holds and pressed (before ph::actions::Layout takes
+ // them from the game).
