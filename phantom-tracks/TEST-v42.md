@@ -1,3 +1,5 @@
+# wwcam29 = your v85 exactly, bin/PhantomTracks-wwcam29-x86_64.AppImage sha 326ec49a419ec1dac43a65cc2e1cac6e3ff12d1b34d5584d02893c92c34b6226. Deck copy only when Dillon asks.
+
 # v85 = v84 + Mac's story rule (Dillon 17:36Z, "important story scenes arent showing correct angles"), built AND tested on the Mac:
 - Why story talks showed ours: the Temple's first talk ("...Hey!") runs the game camera on ctrl 6 with look-at < 1u from Link (no distance cue), and talk_steer passed the camera to frame(), which recorded ctrl 6 into seen_/ctrl_ -> of_play(6) true -> ours.
 - main.cpp story = (message||cutscene) && (game ctrl not 0 / 9 / 12-in-a-message, OR look-at more than 4u from both Link and play's last look-at for 5+ frames). cam_scene = story (or L2 force_game); talk_steer only when !story && !force_game. Hook story = g_hint || (g_cut && !cut_turn).
