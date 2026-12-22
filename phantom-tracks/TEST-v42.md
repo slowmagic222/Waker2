@@ -1,3 +1,5 @@
+# wwcam24 AppImage = v72 (applied on clean 1d26c80, local branch v72 90aa44f), sha256 f4b993db8d9846ebe2ef7fe882f15efbd2a4d43d0f7607b09c65e1046268af50. Copy to the Deck 1tb/phantom/ when Dillon says so.
+
 # wwcam23 AppImage = v69t (v69 GameCube mode + area table + targeting; NOT v70/v71/rise-60), built at Dillon's ask 06:00Z, sha256 70127bb714f343ef627e282de572ccdfa0303842e7427df5a946d36b91788fbf. Copy to the Deck 1tb/phantom/ when he says so.
 
 # NEXT (Dillon chose on a card 05:54Z, twice now): RISE OVER THE ROOF, not the house fade. Take v70 (not v71's whole-object fade) + ww-camera-v69t.diff's targeting; when a house/rock/tree near Link hides most of him and the 30 deg rise isn't enough, keep rising up to 60 deg so the camera looks over it (eased up fast, down slowly, no bob); keep the silhouette for partial hiding. Re-test all saves + town corner/island hut/sand room + targeting with enemies (L hold). Then push for a build (Dillon said earlier: build only once it works perfectly).
