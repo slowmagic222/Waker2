@@ -1,3 +1,5 @@
+# v74 (updated again, same file): in-world cutscenes now use the game's own default camera (g_cut -> view_fix_off; PH_FREECAM_CUTTURN=1 = old turned shot), Dillon 07:35Z. Conversations unchanged. Please rebase your small-room entry work on this file.
+
 # v74 (updated, same file): lock-on range 6u (was 11), held to 9u (was 15). SMALL ROOMS, Dillon 07:24Z clarifies: "the only issue in small rooms is camera starting outside the walls instead of in" - so it is about the ENTRY: on entering a room the camera must start inside (snap in on the room change, no ease from the outdoor distance); the rest of the small-room camera is fine as it is. Keep option b only as needed for that first placement.
 
 # Small rooms: Dillon chose (card 07:23Z) PULL IN BEHIND LINK (your option b): Wind Waker camera, pulling in close and looking down more when it would be past the room's edge (no floor under it). Polish the tight-at-the-door feel (ease in, keep it just over his shoulder, not inside his head). Build on ww-camera-v74.diff (v73 + no underground targets), with your doorway-rise fix.

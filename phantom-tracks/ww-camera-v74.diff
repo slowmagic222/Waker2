@@ -1511,7 +1511,7 @@ index 4936d59..0201a2f 100644
              shared.touch_y = ty;
          }
 diff --git a/games/ph/frontend/src/ph_freecam.cpp b/games/ph/frontend/src/ph_freecam.cpp
-index 7441eca..a52ed40 100644
+index 7441eca..66c9164 100644
 --- a/games/ph/frontend/src/ph_freecam.cpp
 +++ b/games/ph/frontend/src/ph_freecam.cpp
 @@ -1,13 +1,197 @@
@@ -1832,7 +1832,7 @@ index 7441eca..a52ed40 100644
      if (!g_swung.cam || cam != g_swung.cam) return 0;
      bool ours = true;  // (not when the game, or a loaded state, has moved it since)
      for (int i = 0; i < 3; i++) ours = ours && ntr_rd32(c, cam + 0x260 + 4 * i) == g_swung.placed[i];
-@@ -41,22 +323,365 @@ extern "C" int ph_freecam_restore(NtrCpu* c) {
+@@ -41,22 +323,369 @@ extern "C" int ph_freecam_restore(NtrCpu* c) {
  // Overlay 0 0x02087040 (AZEE): the camera's update, after it ran (args[0]: the camera).
  extern "C" void ph_camera_update(NtrCpu* c, const uint32_t* args) {
      using namespace ph::freecam;
@@ -1853,6 +1853,10 @@ index 7441eca..a52ed40 100644
 -    if (!fc.of_play(ntr_rd32(c, cam + 0x160))) return;
 +    // (in a conversation the game's own camera swoops in from overhead: ours stays, at its angle, round the game's
 +    // look-at point between the speakers instead of Link; Dillon 2026-12-21)
++    // (a cutscene in the world: the game's own camera, as the DS shows it - Dillon 2026-12-22, "easier to just go to
++    // default camera for the in-engine cutscenes"; PH_FREECAM_CUTTURN=1: the shot turned by the right stick as before)
++    static const bool cut_turn = [] { const char* e = std::getenv("PH_FREECAM_CUTTURN"); return e && *e == '1'; }();
++    if (g_cut && !g_talk && !cut_turn) return view_fix_off();
 +    if (!g_talk && !fc.of_play(ntr_rd32(c, cam + 0x160))) {
 +        view_fix_off();
 +        if (!g_cut || std::fabs(g_cut_yaw) < 0.005f || !render_mode()) return;
@@ -2203,7 +2207,7 @@ index 7441eca..a52ed40 100644
      g_applied = yaw;
      for (int k = 0; k < 12; k++) ntr_wr32(c, cam + 0x1C + 4 * k, uint32_t(m[k]));
      g_swung.cam = cam;
-@@ -115,3 +740,79 @@ extern "C" void ph_freecam_aim(NtrCpu* c, const uint32_t* args) {
+@@ -115,3 +744,79 @@ extern "C" void ph_freecam_aim(NtrCpu* c, const uint32_t* args) {
      ntr_wr32(c, args[1], uint32_t(ph::freecam::detail::to_q12(x)));
      ntr_wr32(c, args[1] + 8, uint32_t(ph::freecam::detail::to_q12(z)));
  }
