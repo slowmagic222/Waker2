@@ -1,3 +1,5 @@
+# Small rooms: Dillon chose (card 07:23Z) PULL IN BEHIND LINK (your option b): Wind Waker camera, pulling in close and looking down more when it would be past the room's edge (no floor under it). Polish the tight-at-the-door feel (ease in, keep it just over his shoulder, not inside his head). Build on ww-camera-v74.diff (v73 + no underground targets), with your doorway-rise fix.
+
 # v74 = v73 + targeting skips enemies more than 1u under Link's feet (staged underground; a locked one that goes under is lost). Dillon 07:21Z. Small-room camera: waiting on Dillon's pick (a/b/c card).
 
 # wwcam25 AppImage = v73 (v72 + strafing), UNTESTED at Dillon's ask ("skip the test and let me try", 07:19Z), sha256 96bc25a7965b39b89eb1127184cb17522a126304e594b1f5166cc671556e2805. Copy to the Deck 1tb/phantom/ now. Small-room camera fix NOT in it yet.
