@@ -2774,7 +2774,7 @@ index 0000000..2b7ce0e
 +}  // namespace ph::target
 diff --git a/games/ph/frontend/src/ph_target.hpp b/games/ph/frontend/src/ph_target.hpp
 new file mode 100644
-index 0000000..606589f
+index 0000000..a57452d
 --- /dev/null
 +++ b/games/ph/frontend/src/ph_target.hpp
 @@ -0,0 +1,52 @@
@@ -2798,8 +2798,8 @@ index 0000000..606589f
 +
 +using Peek = std::function<uint32_t(uint32_t)>;
 +
-+constexpr float kRange = 11.0f;      // (units: how far a target can be picked; a unit is about Link's height)
-+constexpr float kLoseRange = 15.0f;  // (and how far it is held)
++constexpr float kRange = 6.0f;       // (units: how far a target can be picked; a unit is about Link's height)
++constexpr float kLoseRange = 9.0f;   // (and how far it is held)
 +constexpr float kFloor = 3.0f;       // (units up or down: not on another floor)
 +constexpr float kUnder = 1.0f;       // (units under his feet: an enemy staged underground, waiting to come up, is not a target - Dillon 2026-12-22)
 +
