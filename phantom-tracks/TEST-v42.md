@@ -1,3 +1,5 @@
+# v84 = v83 + (Dillon 17:42Z: "you can see sprites turning blue silhouette as squares in the testing"): Link silhouette bit 8 (ph_mine) now excludes FacingView cards and texture formats 1/6 (A3I5/A5I3) - sprites near Link (Ciela, sparkles) were drawn flat blue as whole quads. Use ww-camera-v84.diff (has v82+v83). Check: sprites near Link behind a wall no squares; Link body silhouette still shows.
+
 # v83 = v82 + (Dillon 17:37Z: "grass, etc. doesnt need to turn blue when link is in front of it. small items"): SubmitPolygon marks small polys (every eye-space edge < 0.9u, perspective, not ortho) Attr bit 21; after the silhouette pass, those (opaque, not Link bit 8) are drawn again with GL_EQUAL depth, colour only - so grass/signs/pots in front of Link cover the silhouette. Built here, not run. Please test v82+v83 together: grass in front of Link (no blue), a house wall (still blue), any brick/tile wall made of small polys (would lose the silhouette - tell me), fps.
 
 # v82 = your v81 + (Dillon 17:36Z on wwcam28: "the important story scenes arent showing correct angles. which can hurt progression"). Built here, not run:
