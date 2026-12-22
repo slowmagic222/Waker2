@@ -1,3 +1,5 @@
+# wwcam31 = your v87 exactly, bin/PhantomTracks-wwcam31-x86_64.AppImage sha 17d4aeae202e54ef906be68cf0132f78f24c7477e950c26e261e0d204ca4b224. Deck copy when Dillon asks.
+
 # v87 = v86 + (Dillon 19:06Z on the Mac's sheet: "link and half of an npc sillouhette. in this scene the wall should not show"): in a conversation in a small house the game camera's controller is the talk's (12), so `enclosed` (ctrl == 9) went false: the room's walls drawn two-sided (the wall behind the counter over Link and the woman, both silhouetted), and the place id changed (course*1000+map+500) -> the room-entry reset fired mid-talk. Now the house is remembered: set on ctrl 9, cleared on ctrl 0 (the field's). Tested on the Mac (inside0, CWMN, stick turned behind the counter): the near wall cut away as in play, both in full. House entry sheet, house/town/fire places unchanged (85/87/78 fps).
 
 # wwcam30 = your v86 exactly, bin/PhantomTracks-wwcam30-x86_64.AppImage sha 995795dc868425c682612f5fcbae89cf34eb8e406384a260695d5000ef15a8ba. Deck copy when Dillon asks.
